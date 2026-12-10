@@ -422,3 +422,6 @@ python legged_lab/scripts/play.py --task t2_soccer_dribble --num_envs 1 --ball_v
 - 推送和 tracking 状态以最后远端核验为准。
 - 用户进一步授权删除根目录导入用的 `unitree_ros/` 与 `booster_T2/`。已先核验运行 G1 资产清单及 T2 模型；独立运行资产保留在 `legged_lab/assets/`。G1 资产准备脚本默认改为从已保留的原始 URDF/网格重建，继续保留上游模型提交信息，不依赖将删除的嵌套仓库。
 - 已校验两个删除目标的绝对路径位于工作区内且为普通目录，随后删除成功。删除后资产重建脚本运行通过，全部 95 项检查通过，相关脚本 Black/Flake8 检查通过；没有改变训练参数或增加 GPU 验证结论。
+- **迁移与首次推送完成**：根目录当前为 `main`，唯一 origin 为 `https://github.com/ZzxGeorge/G1-Joga.git`，已跟踪 `origin/main`。首次推送提交 `ca29efd6b0218d181e7239f5ad4cb93d88f624d6`，已通过 `git ls-remote --symref` 核验远端 main 与默认 HEAD 一致。
+- main 历史为清理后的 G1 `62d9355 -> 705d275 -> ca29efd`，未上传旧 Booster 的 48 个历史提交。旧 `cph/t2_gait` 分支保留在本地且已取消旧上游跟踪；原索引、配置和 refs 信息备份位于忽略目录 `outputs/git_migration_20261210/`。
+- 当前版本包含 302 个文件，137 个 Python 文件语法检查通过；不再包含根目录导入模型、嵌套 Unitree 仓库、论文 PDF、AMP 数据集或训练日志。运行 G1/T2 资产仍位于 `legged_lab/assets/`。后续可直接在根目录使用 `git add`、`git commit`、`git push`，无需再切换到 outputs 发布副本。
