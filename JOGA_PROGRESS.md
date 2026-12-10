@@ -425,3 +425,12 @@ python legged_lab/scripts/play.py --task t2_soccer_dribble --num_envs 1 --ball_v
 - **迁移与首次推送完成**：根目录当前为 `main`，唯一 origin 为 `https://github.com/ZzxGeorge/G1-Joga.git`，已跟踪 `origin/main`。首次推送提交 `ca29efd6b0218d181e7239f5ad4cb93d88f624d6`，已通过 `git ls-remote --symref` 核验远端 main 与默认 HEAD 一致。
 - main 历史为清理后的 G1 `62d9355 -> 705d275 -> ca29efd`，未上传旧 Booster 的 48 个历史提交。旧 `cph/t2_gait` 分支保留在本地且已取消旧上游跟踪；原索引、配置和 refs 信息备份位于忽略目录 `outputs/git_migration_20261210/`。
 - 当前版本包含 302 个文件，137 个 Python 文件语法检查通过；不再包含根目录导入模型、嵌套 Unitree 仓库、论文 PDF、AMP 数据集或训练日志。运行 G1/T2 资产仍位于 `legged_lab/assets/`。后续可直接在根目录使用 `git add`、`git commit`、`git push`，无需再切换到 outputs 发布副本。
+
+### 2026-12-10：同步清理后的配置到两个团队分支
+
+- 用户要求同步至团队仓库现有的 `zzx/T2-JOGA` 和 `zzx/g1-JOGA`。分别在独立发布副本追加提交，没有合并分支或强制改写历史。
+- T2 分支更新为 `d6254e4facf7e3cf98639cd560a5c8c5238806cf`，父提交为 `fe82671`。同步公共环境的机器人绑定、接触/延迟兼容与目录清理；保持 T2 动作、奖励及 T2 相机默认参数，仅注册 T2 足球任务，没有引入 G1 资产依赖。
+- G1 分支更新为 `4a35cbcb8adce41f9f283aac3d5ef47ce822d275`，父提交为 `705d275`。保持当前 31 关节 JOGA 主动视觉配置，资产准备脚本改为使用已保留模型；团队安装命令指向团队分支。
+- 两个分支均删除重复根目录 `booster_T2/`，不包含已移除的 `unitree_ros/`，所需运行资产仍在 `legged_lab/assets/`。T2 发布树 239 个文件，G1 发布树 302 个文件。
+- 分别在实际发布副本执行检查：T2 74/74、G1 95/95 通过。两个分支已推送，`git ls-remote` 核验提交一致，发布副本工作区干净。未增加 GPU 验证结论。
+- 根目录仍为个人仓库 `main`，origin 继续指向 `https://github.com/ZzxGeorge/G1-Joga.git`；本条只补充同步进度，不改变训练实现。
