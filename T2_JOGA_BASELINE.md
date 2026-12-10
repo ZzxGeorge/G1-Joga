@@ -1,10 +1,10 @@
 # T2 JOGA 基线
 
-本文记录 T2 分支保存时的状态。当前工程中的 G1 接入见 [G1_JOGA_BASELINE.md](G1_JOGA_BASELINE.md)。
+本文说明统一工程中的 T2 配置。G1 配置见 [G1_JOGA_BASELINE.md](G1_JOGA_BASELINE.md)。
 
-本分支保存 2026-12-10 的 T2 足球开发版本，目标仓库为
-`https://github.com/Soccer-BFM/JOGA_reproduction`，目标分支为 `zzx/T2-JOGA`。
-分支从独立根提交开始，不继承本地 Booster Lab 的提交历史。
+本仓库保存 T2 和 G1 足球开发版本，目标仓库为
+`https://github.com/Soccer-BFM/JOGA_reproduction`，统一分支为 `zzx/JOGA`。
+通过任务名选择机器人，不再按机器人拆分 Git 分支。
 
 ## 当前状态
 
@@ -13,7 +13,7 @@
 - 足球任务使用 31 个受控关节和普通 PPO，不需要 AMP 动作数据集。
 - PAM 数据格式、离线训练/评估脚本和环境接口已实现；尚未采集真实配对数据，没有已拟合的 T2 硬件 PAM。默认使用 `dr` 感知模式。
 - 不包含 WB-UAN。稳定盘带时同脚连续触球奖励仍处于讨论阶段，尚未实现。
-- 尚未接入 G1，也尚未进行公共环境的跨机器人重构。
+- 当前工程同时包含 G1 和 T2，共用足球基础环境；本说明中的参数及运行结论仅对应 T2。
 
 实现详情和实验记录见 [JOGA_PROGRESS.md](JOGA_PROGRESS.md)，PAM 使用说明见 [PAM_GUIDE.md](PAM_GUIDE.md)。
 
@@ -25,7 +25,7 @@
 
 ```bash
 conda activate isaaclab
-git clone --single-branch --branch zzx/T2-JOGA https://github.com/Soccer-BFM/JOGA_reproduction.git t2-joga
+git clone --single-branch --branch zzx/JOGA https://github.com/Soccer-BFM/JOGA_reproduction.git t2-joga
 cd t2-joga
 python -m pip install -e . -e ./rsl_rl
 export OMNI_KIT_ALLOW_ROOT=1  # root 容器需要

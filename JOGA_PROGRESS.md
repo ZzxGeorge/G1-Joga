@@ -444,3 +444,11 @@ python legged_lab/scripts/play.py --task t2_soccer_dribble --num_envs 1 --ball_v
 - 个人仓库 origin 暂仍为 ZzxGeorge/G1-Joga；团队发布副本改为新仓库。最终提交、默认分支及推送状态以远端核验结果为准。
 - **新仓库发布完成**：已推送并核验 T2 `a9d1a810c3e8b45ae1b7b5e1b37c04ef98a14b5b` 与 G1 `09db7d54e7754cea9fe22802013495b3e408e0dd`；新仓库为私有，默认分支已设为 `zzx/g1-JOGA`，`git ls-remote --symref` 的 HEAD 与 G1 提交一致。
 - 两个发布副本的 origin 均已改为 `https://github.com/Soccer-BFM/JOGA_reproduction.git`，已跟踪对应新远端分支。没有向旧 Soccer-BFM/Soccer-BFM 仓库恢复分支，没有提交到 Gitee，也没有创建 whr/ 分支。
+
+### 2026-12-10：改为完整工程的单一 zzx/JOGA 分支
+
+- 用户明确要求直接提交原有完整工程，不再区分 G1/T2 两个发布分支。采用统一分支 `zzx/JOGA`，包含当前根目录全部已跟踪源码、两种机器人的运行模型、配置、测试和说明；日志、缓存、论文及已删除的导入目录继续排除。
+- 统一版本直接从个人工作区已清理的 Git 历史产生，不再根据机器人筛选文件。训练时用 `t2_soccer_*` 或 `g1_soccer_*` 任务选择机器人，保留现有代码组织与不同相机参数。
+- README 和两份机器人说明改为统一分支的链接及克隆命令。此轮没有改变训练代码、模型或参数，沿用完整工程已有 95 项本地检查结果，没有新增 GPU 验证结论。
+- 计划先推送和核验统一分支，再将仓库默认分支切换为 `zzx/JOGA`，移除旧的 `zzx/T2-JOGA` 和 `zzx/g1-JOGA` 远端分支；旧版本保留在本地发布副本供追溯，不影响其他贡献者前缀。
+- 根目录将直接使用本地 `zzx/JOGA` 开发分支，通过名为 `joga` 的团队远端跟踪新仓库；原个人 origin/main 保留。最终状态以核验记录为准。

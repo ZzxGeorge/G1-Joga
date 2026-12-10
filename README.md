@@ -1,13 +1,19 @@
-# Booster Lab: Direct IsaacLab Workflow for Booster Humanoid Robots with Adversarial Motion Priors
+# JOGA Reproduction on Isaac Lab: T2 and G1
 
-> **JOGA soccer**: [T2 baseline](T2_JOGA_BASELINE.md) (`zzx/T2-JOGA`) and
-> [G1 rev 1.0 setup](G1_JOGA_BASELINE.md) (`zzx/g1-JOGA`).
+> **Unified branch `zzx/JOGA`** contains the complete T2 and G1 framework.
+> Read [T2 configuration](T2_JOGA_BASELINE.md) or [G1 configuration](G1_JOGA_BASELINE.md).
 > Start with these guides for soccer installation/training commands and validation scope.
 > The upstream locomotion documentation below is retained for reference.
 
 Team JOGA repository: [Soccer-BFM/JOGA_reproduction](https://github.com/Soccer-BFM/JOGA_reproduction).
-Development branches use contributor prefixes (`zzx/`, `whr/`); this contributor maintains `zzx/T2-JOGA` and `zzx/g1-JOGA`.
+Development branches use contributor prefixes (`zzx/`, `whr/`); this contributor maintains one branch, `zzx/JOGA`.
 Personal mirror: [ZzxGeorge/G1-Joga](https://github.com/ZzxGeorge/G1-Joga), branch `main`.
+
+```bash
+git clone --single-branch --branch zzx/JOGA https://github.com/Soccer-BFM/JOGA_reproduction.git
+```
+
+Select the robot/task at launch: `--task t2_soccer_dribble` or `--task g1_soccer_dribble`.
 
 [![IsaacSim](https://img.shields.io/badge/IsaacSim-5.1.0-silver.svg)](https://docs.omniverse.nvidia.com/isaacsim/latest/overview.html)
 [![Isaac Lab](https://img.shields.io/badge/IsaacLab-2.3.1-silver)](https://isaac-sim.github.io/IsaacLab)
