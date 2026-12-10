@@ -3,7 +3,7 @@
 本文记录 T2 分支保存时的状态。当前工程中的 G1 接入见 [G1_JOGA_BASELINE.md](G1_JOGA_BASELINE.md)。
 
 本分支保存 2026-12-10 的 T2 足球开发版本，目标仓库为
-`https://github.com/Soccer-BFM/Soccer-BFM`，目标分支为 `zzx/T2-JOGA`。
+`https://github.com/Soccer-BFM/JOGA_reproduction`，目标分支为 `zzx/T2-JOGA`。
 分支从独立根提交开始，不继承本地 Booster Lab 的提交历史。
 
 ## 当前状态
@@ -25,7 +25,7 @@
 
 ```bash
 conda activate isaaclab
-git clone --single-branch --branch zzx/T2-JOGA https://github.com/Soccer-BFM/Soccer-BFM.git t2-joga
+git clone --single-branch --branch zzx/T2-JOGA https://github.com/Soccer-BFM/JOGA_reproduction.git t2-joga
 cd t2-joga
 python -m pip install -e . -e ./rsl_rl
 export OMNI_KIT_ALLOW_ROOT=1  # root 容器需要

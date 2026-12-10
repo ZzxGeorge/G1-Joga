@@ -1,7 +1,8 @@
 # G1 JOGA 开发基线
 
-当前开发主仓库：[`ZzxGeorge/G1-Joga` 的 `main`](https://github.com/ZzxGeorge/G1-Joga/tree/main)。
-团队交付快照保留在 [`Soccer-BFM/Soccer-BFM` 的 `zzx/g1-JOGA`](https://github.com/Soccer-BFM/Soccer-BFM/tree/zzx/g1-JOGA)。
+团队主仓库：[`Soccer-BFM/JOGA_reproduction`](https://github.com/Soccer-BFM/JOGA_reproduction)。
+当前开发分支：[`zzx/g1-JOGA`](https://github.com/Soccer-BFM/JOGA_reproduction/tree/zzx/g1-JOGA)。
+个人镜像保留在 [`ZzxGeorge/G1-Joga` 的 `main`](https://github.com/ZzxGeorge/G1-Joga/tree/main)。
 使用用户指定的 **`g1_29dof_rev_1_0` 本体 + JOGA 作者公开的两自由度颈部**，共 31 个受控关节。
 目标为纯仿真复现，不部署真机；不创建 RGB/深度渲染相机，使用运动链和相机参数计算球的观测。
 本分支基于现有足球框架搭建，从独立根提交开始，不继承 T2 或远端其他分支的历史。
@@ -31,7 +32,7 @@ G1 的任务文件位于 `legged_lab/envs/unitree/g1_*_{env,cfg}.py`，
 
 ```bash
 conda activate isaaclab
-git clone https://github.com/ZzxGeorge/G1-Joga.git g1-joga
+git clone --single-branch --branch zzx/g1-JOGA https://github.com/Soccer-BFM/JOGA_reproduction.git g1-joga
 cd g1-joga
 python -m pip install -e . -e ./rsl_rl
 export OMNI_KIT_ALLOW_ROOT=1  # root 容器需要

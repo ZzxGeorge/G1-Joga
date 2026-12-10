@@ -5,8 +5,9 @@
 > Start with these guides for soccer installation/training commands and validation scope.
 > The upstream locomotion documentation below is retained for reference.
 
-Primary development repository: [ZzxGeorge/G1-Joga](https://github.com/ZzxGeorge/G1-Joga), branch `main`.
-Team delivery branches remain in `Soccer-BFM/Soccer-BFM`; they are separate published snapshots.
+Team JOGA repository: [Soccer-BFM/JOGA_reproduction](https://github.com/Soccer-BFM/JOGA_reproduction).
+Development branches use contributor prefixes (`zzx/`, `whr/`); this contributor maintains `zzx/T2-JOGA` and `zzx/g1-JOGA`.
+Personal mirror: [ZzxGeorge/G1-Joga](https://github.com/ZzxGeorge/G1-Joga), branch `main`.
 
 [![IsaacSim](https://img.shields.io/badge/IsaacSim-5.1.0-silver.svg)](https://docs.omniverse.nvidia.com/isaacsim/latest/overview.html)
 [![Isaac Lab](https://img.shields.io/badge/IsaacLab-2.3.1-silver)](https://isaac-sim.github.io/IsaacLab)

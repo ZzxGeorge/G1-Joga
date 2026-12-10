@@ -434,3 +434,13 @@ python legged_lab/scripts/play.py --task t2_soccer_dribble --num_envs 1 --ball_v
 - 两个分支均删除重复根目录 `booster_T2/`，不包含已移除的 `unitree_ros/`，所需运行资产仍在 `legged_lab/assets/`。T2 发布树 239 个文件，G1 发布树 302 个文件。
 - 分别在实际发布副本执行检查：T2 74/74、G1 95/95 通过。两个分支已推送，`git ls-remote` 核验提交一致，发布副本工作区干净。未增加 GPU 验证结论。
 - 根目录仍为个人仓库 `main`，origin 继续指向 `https://github.com/ZzxGeorge/G1-Joga.git`；本条只补充同步进度，不改变训练实现。
+
+### 2026-12-10：按团队新要求独立建立 JOGA_reproduction 仓库
+
+- 用户转达新安排：JOGA 独立放在 Soccer-BFM 组织下的 `JOGA_reproduction`，个人开发分支使用 `zzx/` 前缀，另一位开发者使用 `whr/`。旧 Soccer-BFM/Soccer-BFM 中的两个分支由学长移除，本次不恢复它们，也不向 Gitee 提交。
+- 经认证查询，新仓库尚未创建，当前账号为组织管理员；已按要求创建 `https://github.com/Soccer-BFM/JOGA_reproduction`，初始设为私有。
+- 将现有已检查的 T2 与 G1 版本分别提交到新仓库 `zzx/T2-JOGA`、`zzx/g1-JOGA`，保留各自独立根历史，更新 README/克隆命令和跨分支链接；计划以 G1 分支作为默认入口，不创建其他开发者的分支。
+- 本轮只更改仓库入口、文档和发布目标，训练代码及配置不变，沿用上一轮 T2 74/74、G1 95/95 的检查结果，不重复声称新的 GPU 验证。
+- 个人仓库 origin 暂仍为 ZzxGeorge/G1-Joga；团队发布副本改为新仓库。最终提交、默认分支及推送状态以远端核验结果为准。
+- **新仓库发布完成**：已推送并核验 T2 `a9d1a810c3e8b45ae1b7b5e1b37c04ef98a14b5b` 与 G1 `09db7d54e7754cea9fe22802013495b3e408e0dd`；新仓库为私有，默认分支已设为 `zzx/g1-JOGA`，`git ls-remote --symref` 的 HEAD 与 G1 提交一致。
+- 两个发布副本的 origin 均已改为 `https://github.com/Soccer-BFM/JOGA_reproduction.git`，已跟踪对应新远端分支。没有向旧 Soccer-BFM/Soccer-BFM 仓库恢复分支，没有提交到 Gitee，也没有创建 whr/ 分支。
