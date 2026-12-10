@@ -77,4 +77,5 @@ python legged_lab/scripts/play.py --task t2_soccer_dribble --num_envs 1
 
 包含当前代码、训练配置、机器人模型、测试及进度说明，保留原文件中的上游版权说明。
 不包含本地 Git 历史、训练日志、checkpoint、缓存、AMP 数据集、论文 PDF 或尚未接入的 `unitree_ros/`。
-根目录的 `booster_T2/`、`t2_kick_cfg.py` 和 `t2_kick_env.py` 保留为 T2 参考资料；足球运行入口使用 `legged_lab/` 下的实现。
+T2 运行模型位于 `legged_lab/assets/booster_t2/`，根目录的重复导入目录 `booster_T2/` 已移除。
+`t2_kick_cfg.py` 和 `t2_kick_env.py` 保留为相机参考资料；足球运行入口使用 `legged_lab/` 下的实现。

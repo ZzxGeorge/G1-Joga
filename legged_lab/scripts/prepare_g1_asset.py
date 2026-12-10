@@ -17,6 +17,8 @@ from pathlib import Path
 
 def prepare_asset(source, destination):
     source, destination = Path(source).resolve(), Path(destination).resolve()
+    local_manifest = destination / "asset_manifest.json"
+    existing = json.loads(local_manifest.read_text(encoding="utf-8")) if local_manifest.is_file() else None
     original = source.read_bytes()
     tree = ET.ElementTree(ET.fromstring(original))
     root = tree.getroot()
@@ -55,14 +57,24 @@ def prepare_asset(source, destination):
         collision.append(copy.deepcopy(visual.find("geometry")))
     soccer = ET.tostring(root, encoding="utf-8", xml_declaration=True)
     hashes["g1_29dof_rev_1_0_soccer.urdf"] = write_checked("g1_29dof_rev_1_0_soccer.urdf", soccer)
-    license_path = source.parent.parent.parent / "LICENSE"
+    license_path = source.parent / "LICENSE"
+    if not license_path.is_file():
+        license_path = source.parent.parent.parent / "LICENSE"
     if not license_path.is_file():
         raise ValueError("Keep the source unitree_ros LICENSE alongside the imported model.")
     hashes["LICENSE"] = write_checked("LICENSE", license_path.read_bytes())
-    version = subprocess.run(["git", "-C", str(source.parent), "rev-parse", "HEAD"], capture_output=True, text=True)
+    if source.parent == destination and existing:
+        # Rebuilding from the vendored original must retain the upstream model's
+        # provenance, rather than assigning this project's current Git commit.
+        if existing["sha256"].get(source.name) != hashlib.sha256(original).hexdigest():
+            raise ValueError("Vendored original does not match the recorded upstream SHA256.")
+        source_commit = existing["source_commit"]
+    else:
+        version = subprocess.run(["git", "-C", str(source.parent), "rev-parse", "HEAD"], capture_output=True, text=True)
+        source_commit = version.stdout.strip() if version.returncode == 0 else None
     manifest = {
         "source_repository": "https://github.com/unitreerobotics/unitree_ros",
-        "source_commit": version.stdout.strip() if version.returncode == 0 else None,
+        "source_commit": source_commit,
         "source_urdf": "robots/g1_description/g1_29dof_rev_1_0.urdf",
         "modifications": "Only foot collisions in the soccer variant: sole spheres -> visual mesh convex hulls.",
         "sha256": hashes,
@@ -74,7 +86,7 @@ def prepare_asset(source, destination):
 if __name__ == "__main__":
     repo = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, default=repo / "unitree_ros/robots/g1_description/g1_29dof_rev_1_0.urdf")
+    parser.add_argument("--source", type=Path, default=repo / "legged_lab/assets/unitree_g1/g1_29dof_rev_1_0.urdf")
     parser.add_argument("--destination", type=Path, default=repo / "legged_lab/assets/unitree_g1")
     args = parser.parse_args()
     manifest = prepare_asset(args.source, args.destination)

@@ -23,3 +23,8 @@ run_bash.sh
 
 # macOS system files
 .DS_Store
+
+# Local reference material; runtime G1 assets are included under legged_lab/assets.
+/unitree_ros/
+/booster_T2/
+/joga.pdf
