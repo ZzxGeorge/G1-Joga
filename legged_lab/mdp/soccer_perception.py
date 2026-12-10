@@ -19,6 +19,33 @@ def ball_in_camera_fov(ball_to_camera, horizontal_fov_deg, vertical_fov_deg):
     )
 
 
+def joga_ball_in_image(point, radius, cfg):
+    """Official Joga demo projectBbox visibility, without any image rendering.
+
+    Camera coordinates: +X forward, +Y left, +Z up. Intrinsics refer to the
+    rectified 416x416 detector stream. A partially visible sphere is included.
+    The original device's curved rectification mask is not publicly specified;
+    this reproduces the released demo's image-bounds gate, not that unknown mask.
+    """
+    x, y, z = point.unbind(-1)
+    eps = 1e-6
+    hu = torch.asin((radius / torch.sqrt(x.square() + y.square()).clamp_min(radius + eps)).clamp_max(1 - eps))
+    hv = torch.asin((radius / torch.sqrt(x.square() + z.square()).clamp_min(radius + eps)).clamp_max(1 - eps))
+    pu, pv = torch.atan2(y, x), torch.atan2(z, x)
+    limit = math.radians(89)
+    ua = cfg.camera_cx - cfg.camera_fx * (pu - hu).clamp(-limit, limit).tan()
+    ub = cfg.camera_cx - cfg.camera_fx * (pu + hu).clamp(-limit, limit).tan()
+    va = cfg.camera_cy - cfg.camera_fy * (pv - hv).clamp(-limit, limit).tan()
+    vb = cfg.camera_cy - cfg.camera_fy * (pv + hv).clamp(-limit, limit).tan()
+    return (
+        (x > 0.05)
+        & (torch.maximum(ua, ub) >= 0)
+        & (torch.minimum(ua, ub) < cfg.camera_image_width)
+        & (torch.maximum(va, vb) >= 0)
+        & (torch.minimum(va, vb) < cfg.camera_image_height)
+    )
+
+
 def ball_detection_probability(relative_ball_yaw, in_fov, cfg):
     """参考 kick：身体后方为遮挡，7--8 m 衰减，8 m 后保持概率下限。"""
     occluded = relative_ball_yaw[:, 0] < cfg.camera_body_occlusion_x

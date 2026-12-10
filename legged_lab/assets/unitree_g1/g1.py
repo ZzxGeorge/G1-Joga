@@ -1,9 +1,10 @@
-"""G1 rev 1.0: local URDF, 29 joints, no actuated neck.
+"""G1 rev 1.0 + the author's Joga neck: 31 joints, geometric camera only.
 
-The soccer URDF changes only foot collision geometry; see this directory's README.
+The original G1 body and soccer foot hulls are retained; neck visuals are omitted.
 """
 
 import isaaclab.sim as sim_utils
+from isaaclab.actuators import DelayedPDActuatorCfg
 from isaaclab.assets import ArticulationCfg
 
 from legged_lab.assets import ISAAC_ASSET_DIR
@@ -13,7 +14,7 @@ from .soccer_actuator import G1SoccerPDActuatorCfg
 
 G1_SOCCER_CFG = ArticulationCfg(
     spawn=sim_utils.UrdfFileCfg(
-        asset_path=f"{ISAAC_ASSET_DIR}/unitree_g1/g1_29dof_rev_1_0_soccer.urdf",
+        asset_path=f"{ISAAC_ASSET_DIR}/unitree_g1/g1_31dof_joga.urdf",
         fix_base=False,
         root_link_name="pelvis",
         merge_fixed_joints=True,
@@ -42,7 +43,7 @@ G1_SOCCER_CFG = ArticulationCfg(
     ),
     soft_joint_pos_limit_factor=0.9,
     actuators={
-        name: G1SoccerPDActuatorCfg(
+        name: (DelayedPDActuatorCfg if name.startswith("neck_") else G1SoccerPDActuatorCfg)(
             joint_names_expr=expressions,
             effort_limit=effort,
             velocity_limit=velocity,
@@ -51,9 +52,14 @@ G1_SOCCER_CFG = ArticulationCfg(
             stiffness=kp,
             damping=kd,
             armature=armature,
-            min_delay=0,
-            max_delay=0,
+            min_delay=2 if name.startswith("neck_") else 0,  # Paper: 10 ms at dt=5 ms.
+            max_delay=2 if name.startswith("neck_") else 0,
         )
         for name, (expressions, effort, velocity, kp, kd, armature) in MOTOR_GROUPS.items()
     },
+)
+
+# The author's receiving skill looks farther ahead with nominal pitch 0.38 rad.
+G1_RECEIVE_CFG = G1_SOCCER_CFG.replace(
+    init_state=G1_SOCCER_CFG.init_state.replace(joint_pos={**DEFAULT_JOINT_POS, "neck_revolute_2": 0.38})
 )

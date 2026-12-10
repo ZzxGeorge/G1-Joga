@@ -41,7 +41,7 @@ task_registry.register("t2_soccer_pass", T2PassEnv, T2PassEnvCfg(), T2PassAgentC
 task_registry.register("t2_soccer_shoot", T2ShootEnv, T2ShootEnvCfg(), T2ShootAgentCfg())
 task_registry.register("t2_soccer_receive", T2ReceiveEnv, T2ReceiveEnvCfg(), T2ReceiveAgentCfg())
 
-# G1 rev 1.0: 29 actions, with independent per-skill configuration files.
+# G1 rev 1.0 + Joga neck: 31 actions, independent per-skill configurations.
 from legged_lab.envs.unitree.g1_dribble_env import G1DribbleEnv
 from legged_lab.envs.unitree.g1_dribble_cfg import G1DribbleEnvCfg, G1DribbleAgentCfg
 from legged_lab.envs.unitree.g1_pass_env import G1PassEnv

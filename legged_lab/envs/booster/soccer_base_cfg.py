@@ -140,6 +140,7 @@ class SoccerBallCfg:
 
 @configclass
 class SoccerPerceptionCfg:
+    camera_model: str = "t2_angular"  # t2_angular / joga_pinhole (no rendered Camera sensor).
     # 来源：根目录 t2_kick_cfg.py:532--543，而非 Joga 的相机或通用深度相机预设。
     # 相对于 head_pitch_link；相机 +Z 前方，X 水平角，Y 垂直角。
     camera_body_name: str = "head_pitch_link"
@@ -178,6 +179,8 @@ class SoccerNoiseCfg:
 
 @configclass
 class SoccerDomainRandCfg:
+    ball_delay_distribution: str = "normal"  # T2 normal delay / Joga discrete_uniform.
+    ball_delay_resample_on_reset: bool = True
     # Joga 表 VI；长度单位为 m。
     torso_com_offset_m: tuple = ((-0.025, 0.025), (-0.025, 0.025), (-0.03, 0.03))  # 质心位置随机化，模拟质心位置偏差
     joint_encoder_bias_rad: tuple = (

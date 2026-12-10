@@ -20,6 +20,7 @@ SPEC = load_file("g1_test_robot_spec", "legged_lab/assets/unitree_g1/robot_spec.
 BASE = "legged_lab/envs/booster/soccer_base_cfg.py"
 G1_CFG = "legged_lab/envs/unitree/g1_soccer_cfg.py"
 SOCCER = load_file("g1_test_soccer_rewards", "legged_lab/mdp/soccer.py")
+VISION = load_file("g1_test_geometric_vision", "legged_lab/mdp/soccer_perception.py")
 
 
 def extract_base_method(name, namespace=None):
@@ -39,7 +40,8 @@ def rotation(axis, angle):
     return np.eye(3) + math.sin(angle) * skew + (1 - math.cos(angle)) * (skew @ skew)
 
 
-def forward_kinematics(root):
+def forward_kinematics(root, positions=None):
+    positions = SPEC.DEFAULT_JOINT_POS if positions is None else positions
     transforms = {"pelvis": np.eye(4)}
     remaining = list(root.findall("joint"))
     while remaining:
@@ -57,7 +59,7 @@ def forward_kinematics(root):
             if joint.get("type") == "revolute":
                 transform[:3, :3] = transform[:3, :3] @ rotation(
                     [float(x) for x in joint.find("axis").get("xyz").split()],
-                    SPEC.DEFAULT_JOINT_POS[joint.get("name")],
+                    positions[joint.get("name")],
                 )
             transforms[joint.find("child").get("link")] = transforms[parent] @ transform
             remaining.remove(joint)
@@ -102,7 +104,7 @@ class G1AssetTest(unittest.TestCase):
 
     def test_action_order_covers_exactly_the_29_movable_urdf_joints(self):
         names = [j.get("name") for j in self.original.findall("joint") if j.get("type") == "revolute"]
-        self.assertEqual(tuple(names), SPEC.CONTROL_JOINT_NAMES)
+        self.assertEqual(tuple(names), SPEC.BODY_JOINT_NAMES)
         self.assertEqual(len(names), 29)
         self.assertFalse(any("neck" in name or "head" in name for name in names))
 
@@ -157,16 +159,18 @@ class G1AssetTest(unittest.TestCase):
             offset = class_values(G1_CFG, "G1SoccerRobotCfg")["foot_surface_offset_m"]
             self.assertAlmostEqual(-vertices[:, 2].min(), offset, places=7)
 
-    def test_camera_mount_uses_urdf_d435_joint_and_declared_optical_axis(self):
+    def test_camera_mount_uses_the_authors_neck_camera_joint(self):
         cfg = class_values(G1_CFG, "G1SoccerPerceptionCfg")
-        joint = next(j for j in self.original.findall("joint") if j.get("name") == "d435_joint")
+        neck = ET.parse(ASSET / "joga_neck/joga_neck_kinematics.urdf").getroot()
+        joint = next(j for j in neck.findall("joint") if j.get("name") == "camera_joint")
         origin = joint.find("origin")
         np.testing.assert_allclose(cfg["camera_offset_m"], [float(x) for x in origin.get("xyz").split()])
-        self.assertEqual(cfg["camera_body_name"], joint.find("parent").get("link"))
+        self.assertEqual(cfg["camera_body_name"], "neck_" + joint.find("parent").get("link"))
         w, x, y, z = cfg["camera_orientation_wxyz"]
         optical_forward = np.array([2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)])
-        pitch = float(origin.get("rpy").split()[1])
-        np.testing.assert_allclose(optical_forward, [math.cos(pitch), 0, -math.sin(pitch)], atol=1e-9)
+        roll, pitch, yaw = map(float, origin.get("rpy").split())
+        expected = rotation([0, 0, 1], yaw) @ rotation([0, 1, 0], pitch) @ rotation([1, 0, 0], roll)
+        np.testing.assert_allclose(optical_forward, expected[:, 2], atol=1e-9)
 
 
 class G1IntegrationTest(unittest.TestCase):
@@ -185,20 +189,20 @@ class G1IntegrationTest(unittest.TestCase):
             SOCCER.neck_rate(SimpleNamespace(soccer_state={"neck_vel": vel, "neck_acc": vel})), torch.zeros(3)
         )
 
-    def test_buffer_allocation_accepts_zero_neck_and_29_actions(self):
+    def test_buffer_allocation_accepts_joga_31_joints_and_two_neck_axes(self):
         cfg = SimpleNamespace(
             robot=SimpleNamespace(history_length=3),
             domain_rand=SimpleNamespace(ball_delay_max_steps=19),
             perception=SimpleNamespace(camera_offset_m=(0.0, 0.0, 0.0), camera_orientation_wxyz=(1.0, 0.0, 0.0, 0.0)),
         )
         env = SimpleNamespace(
-            cfg=cfg, num_envs=2, num_actions=29, num_actor_obs_per_step=101, neck_ids=[], device="cpu"
+            cfg=cfg, num_envs=2, num_actions=31, num_actor_obs_per_step=107, neck_ids=[15, 16], device="cpu"
         )
         env._zeros = lambda *shape, dtype=torch.float: torch.zeros(2, *shape, dtype=dtype)
         extract_base_method("_allocate_buffers")(env)
-        self.assertEqual(env.previous_neck_vel.shape, (2, 0))
-        self.assertEqual(env.actor_history.flatten(1).shape, (2, 303))
-        self.assertEqual(env.actor_history.flatten(1).shape[1] + 21, 324)
+        self.assertEqual(env.previous_neck_vel.shape, (2, 2))
+        self.assertEqual(env.actor_history.flatten(1).shape, (2, 321))
+        self.assertEqual(env.actor_history.flatten(1).shape[1] + 21, 342)
 
     def test_g1_rejects_t2_pam_before_creating_any_simulator(self):
         cfg = SimpleNamespace(perception_mode="pam", robot=SimpleNamespace(pam_supported=False, model_name="g1"))
@@ -270,6 +274,120 @@ class G1ActuatorTest(unittest.TestCase):
         actuator._measured_velocity = actuator.velocity_limit.clone()
         torch.testing.assert_close(actuator._clip_effort(torch.ones(1, 3) * 999), torch.zeros(1, 3))
         torch.testing.assert_close(actuator._clip_effort(torch.ones(1, 3) * -999), -actuator.effort_limit)
+
+
+class JogaActiveVisionTest(unittest.TestCase):
+    def setUp(self):
+        self.model = ET.parse(ASSET / "g1_31dof_joga.urdf").getroot()
+        self.reference = json.loads((ASSET / "joga_reference.json").read_text(encoding="utf-8"))
+        self.camera = SimpleNamespace(**class_values(G1_CFG, "G1SoccerPerceptionCfg"))
+
+    def test_31_joint_model_matches_released_order_and_keeps_neck_mass(self):
+        names = [j.get("name") for j in self.model.findall("joint") if j.get("type") == "revolute"]
+        self.assertEqual(names, self.reference["joint_names"])
+        self.assertEqual(tuple(names), SPEC.CONTROL_JOINT_NAMES)
+        source = ET.parse(ASSET / "joga_neck/joga_neck_kinematics.urdf").getroot()
+        for link in source.findall("link"):
+            actual = self.model.find(f"link[@name='neck_{link.get('name')}']")
+            self.assertIsNotNone(actual)
+            self.assertEqual(ET.tostring(actual.find("inertial")), ET.tostring(link.find("inertial")))
+            self.assertFalse(actual.findall("visual"))
+        manifest = json.loads((ASSET / "joga_model_manifest.json").read_text(encoding="utf-8"))
+        for relative, expected in manifest["sha256"].items():
+            self.assertEqual(hashlib.sha256((ASSET / relative).read_bytes()).hexdigest(), expected)
+
+    def test_positive_yaw_looks_left_and_positive_pitch_looks_down(self):
+        zero = {**SPEC.DEFAULT_JOINT_POS, "neck_revolute_1": 0.0, "neck_revolute_2": 0.0}
+        yaw = {**zero, "neck_revolute_1": 0.4}
+        pitch = {**zero, "neck_revolute_2": 0.4}
+        frames = [forward_kinematics(self.model, pose)["neck_camera_frame"] for pose in (zero, yaw, pitch)]
+        direction = [frame[:3, 0] for frame in frames]  # Paper +X forward.
+        self.assertAlmostEqual(
+            math.atan2(direction[1][1], direction[1][0]) - math.atan2(direction[0][1], direction[0][0]), 0.4, places=3
+        )
+        self.assertLess(direction[2][2], direction[0][2] - 0.3)
+        self.assertGreater(np.linalg.norm(frames[1][:3, 3] - frames[0][:3, 3]), 0.005)
+
+    def test_pinhole_intrinsics_and_mount_match_published_reference(self):
+        for attribute, key in (
+            ("camera_fx", "fx"),
+            ("camera_fy", "fy"),
+            ("camera_cx", "cx"),
+            ("camera_cy", "cy"),
+            ("camera_image_width", "width"),
+            ("camera_image_height", "height"),
+        ):
+            self.assertEqual(getattr(self.camera, attribute), self.reference["intrinsics"][key])
+        self.assertEqual(self.camera.camera_model, "joga_pinhole")
+        # Independent identity: zero-neck camera origin comes from the published mount + URDF chain.
+        zero = {**SPEC.DEFAULT_JOINT_POS, "neck_revolute_1": 0.0, "neck_revolute_2": 0.0}
+        frames = forward_kinematics(self.model, zero)
+        torso_to_camera = np.linalg.inv(frames["torso_link"]) @ frames["neck_camera_frame"]
+        np.testing.assert_allclose(torso_to_camera[:3, 3], [0.094157, -0.00289124, 0.43168513], atol=1e-7)
+
+    def test_projection_uses_x_forward_and_accepts_partial_ball_at_image_edge(self):
+        edge_y = (self.camera.camera_cx + 5) * 2 / self.camera.camera_fx
+        points = torch.tensor([[2, 0, 0], [-2, 0, 0], [0, 0, 2], [2, 4, 0], [2, 0, 4], [2, edge_y, 0]])
+        visible = VISION.joga_ball_in_image(points, 0.11, self.camera)
+        self.assertEqual(visible.tolist(), [True, False, False, False, False, True])
+
+    def test_delay_is_uniform_zero_one_two_steps_and_fixed_across_resets(self):
+        count = 512
+        dr = SimpleNamespace(
+            ball_delay_resample_on_reset=False, ball_delay_distribution="discrete_uniform", ball_delay_max_steps=2
+        )
+        env = SimpleNamespace(
+            cfg=SimpleNamespace(domain_randomization=True, perception_mode="dr", domain_rand=dr),
+            device="cpu",
+            ball_delay_steps=torch.zeros(count, dtype=torch.long),
+            _ball_delay_initialized=torch.zeros(count, dtype=torch.bool),
+        )
+        sample = extract_base_method("_sample_visual_delay")
+        torch.manual_seed(0)
+        sample(env, torch.arange(count))
+        self.assertEqual(set(env.ball_delay_steps.tolist()), {0, 1, 2})
+        before = env.ball_delay_steps.clone()
+        torch.manual_seed(1)
+        sample(env, torch.arange(0, count, 2))
+        torch.testing.assert_close(before, env.ball_delay_steps)
+
+    def test_neck_fitted_gains_delay_and_receiving_reward_are_enabled(self):
+        for i, key in enumerate(("neck_yaw", "neck_pitch")):
+            group = SPEC.MOTOR_GROUPS[key]
+            self.assertAlmostEqual(group[3], self.reference["neck_kp"][i])
+            self.assertAlmostEqual(group[4], self.reference["neck_kd"][i])
+            self.assertAlmostEqual(group[5], self.reference["neck_armature"][i])
+            self.assertEqual(group[1:3], (0.93, 8.48))
+        reward = class_values("legged_lab/envs/unitree/g1_receive_cfg.py", "G1ReceiveRewardCfg")
+        self.assertEqual(reward["neck_rate"]["weight"], -0.005)
+        scene = (ROOT / "legged_lab/utils/env_utils/soccer_scene.py").read_text(encoding="utf-8")
+        self.assertNotIn("CameraCfg", scene)
+
+    def test_t2_still_resamples_its_normal_delay_on_reset(self):
+        calls = []
+
+        def normal(count, dt, mean, std, maximum, device):
+            calls.append(count)
+            return torch.full((count,), len(calls), dtype=torch.long)
+
+        dr = SimpleNamespace(
+            ball_delay_resample_on_reset=True,
+            ball_delay_distribution="normal",
+            ball_delay_mean_ms=60,
+            ball_delay_std_ms=20,
+            ball_delay_max_steps=19,
+        )
+        env = SimpleNamespace(
+            cfg=SimpleNamespace(domain_randomization=True, perception_mode="dr", domain_rand=dr),
+            device="cpu",
+            step_dt=0.02,
+            ball_delay_steps=torch.zeros(4, dtype=torch.long),
+            _ball_delay_initialized=torch.zeros(4, dtype=torch.bool),
+        )
+        sample = extract_base_method("_sample_visual_delay", {"sample_ball_delay_steps": normal})
+        sample(env, torch.arange(4))
+        sample(env, torch.tensor([1, 3]))
+        self.assertEqual(env.ball_delay_steps.tolist(), [1, 2, 1, 2])
 
 
 if __name__ == "__main__":

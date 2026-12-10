@@ -19,6 +19,7 @@ from legged_lab.mdp.soccer_perception import (
     add_t2_ball_angle_noise,
     ball_detection_probability,
     ball_in_camera_fov,
+    joga_ball_in_image,
     sample_ball_delay_steps,
 )
 from legged_lab.perception.pam import FrozenPam, build_context
@@ -143,6 +144,7 @@ class SoccerBaseEnv(VecEnv, ABC):
         self.push_remaining = self._zeros()
         self.encoder_bias = self._zeros(self.num_actions)
         self.ball_delay_steps = self._zeros(dtype=torch.long)
+        self._ball_delay_initialized = self._zeros(dtype=torch.bool)
         self.ball_history = self._zeros(self.cfg.domain_rand.ball_delay_max_steps + 1, 4)
         self.held_ball = self._zeros(3)
         self._vision_phase = self._zeros()
@@ -317,27 +319,39 @@ class SoccerBaseEnv(VecEnv, ABC):
             "episode_length_buf",
         ):
             getattr(self, name)[env_ids] = 0
-        # 与参考 kick 一致：每次 reset 独立采样视觉延迟和相机更新相位。
-        if (self.cfg.domain_randomization and self.cfg.perception_mode == "dr") or (
-            self.cfg.perception_mode == "pam" and self.cfg.pam.retain_latency
-        ):
-            dr = self.cfg.domain_rand
-            self.ball_delay_steps[env_ids] = sample_ball_delay_steps(
-                n,
-                self.step_dt,
-                dr.ball_delay_mean_ms,
-                dr.ball_delay_std_ms,
-                dr.ball_delay_max_steps,
-                self.device,
-            )
-        else:
-            self.ball_delay_steps[env_ids] = 0
+        self._sample_visual_delay(env_ids)
         self._vision_phase[env_ids] = torch.rand(n, device=self.device)
         self.push_remaining[env_ids] = self._uniform(self.cfg.domain_rand.push_interval_s, n)
         self.scene.write_data_to_sim()
         self.sim.forward()
         self._sample_commands(env_ids)
         self.extras.setdefault("log", {}).update(self.reward_manager.reset(env_ids))
+
+    def _sample_visual_delay(self, env_ids):
+        """T2 per-reset normal delay; Joga per-startup discrete-uniform delay."""
+        if (self.cfg.domain_randomization and self.cfg.perception_mode == "dr") or (
+            self.cfg.perception_mode == "pam" and self.cfg.pam.retain_latency
+        ):
+            dr = self.cfg.domain_rand
+            if not dr.ball_delay_resample_on_reset:
+                env_ids = env_ids[~self._ball_delay_initialized[env_ids]]
+            n = len(env_ids)
+            if n == 0:
+                return
+            if dr.ball_delay_distribution == "discrete_uniform":
+                self.ball_delay_steps[env_ids] = torch.randint(0, dr.ball_delay_max_steps + 1, (n,), device=self.device)
+            else:
+                self.ball_delay_steps[env_ids] = sample_ball_delay_steps(
+                    n,
+                    self.step_dt,
+                    dr.ball_delay_mean_ms,
+                    dr.ball_delay_std_ms,
+                    dr.ball_delay_max_steps,
+                    self.device,
+                )
+            self._ball_delay_initialized[env_ids] = True
+        else:
+            self.ball_delay_steps[env_ids] = 0
 
     def _ground_forces(self):
         return torch.stack([sensor.data.force_matrix_w[:, 0].sum(-2) for sensor in self.ground_sensors], 1)
@@ -435,7 +449,7 @@ class SoccerBaseEnv(VecEnv, ABC):
             "feet_distance_xy": (feet[:, 0, :2] - feet[:, 1, :2]).norm(dim=-1),  # [N] 两只脚的 xy 距离，即水平距离
             "joint_pos_delta": q_delta[
                 :, self.control_ids
-            ],  # [N, A] 相对默认关节角偏移量；T2 为 31 个受控关节，G1 为 29 个。
+            ],  # [N, A] 相对默认关节角偏移量；T2 与带 JOGA 颈部的 G1 均为 31 个受控关节。
             "joint_limit_violation": (lower - data.joint_pos).clamp_min(0) + (data.joint_pos - upper).clamp_min(
                 0
             ),  # [N, J] 评价关节是否超限位的一个量
@@ -443,7 +457,7 @@ class SoccerBaseEnv(VecEnv, ABC):
                 :, self.ankle_pitch_ids
             ],  # [N, 2] 脚踝 pitch 分量偏移默认关节角度的大小，用于衡量脚部是否上挑
             "arm_waist_delta": q_delta[:, self.pose_penalty_ids],  # [N, P] pose_penalty_ids 关节簇中的关节角度偏差
-            "neck_vel": data.joint_vel[:, self.neck_ids],  # [N, K] 颈部速度；原版 G1 的 K=0。
+            "neck_vel": data.joint_vel[:, self.neck_ids],  # [N, K] 颈部速度；JOGA 的 K=2。
             "neck_acc": (
                 data.joint_vel[:, self.neck_ids] - self.previous_neck_vel
             ) / self.step_dt,  # [N, K] 颈部转动加速度。
@@ -499,16 +513,19 @@ class SoccerBaseEnv(VecEnv, ABC):
         self.soccer_state = state  # state 和 soccer_state 就是 s
 
     def _camera_ball(self):
-        """配置指定的相机外参及 +Z 前向 FOV；返回真实相机系位置和 FOV 标记。"""
+        """Configured geometric camera: T2 +Z/angular or Joga +X/pinhole."""
         data = self.robot.data
         head_quat = data.body_quat_w[:, self.camera_id]
         self.camera_pos_w = data.body_pos_w[:, self.camera_id] + quat_apply(head_quat, self._camera_offset)
         self.camera_quat_w = quat_mul(head_quat, self._camera_mount_quat)
         self.ball_to_camera = quat_apply_inverse(self.camera_quat_w, self.ball.data.root_pos_w - self.camera_pos_w)
         perception = self.cfg.perception
-        in_fov = ball_in_camera_fov(
-            self.ball_to_camera, perception.camera_horizontal_fov_deg, perception.camera_vertical_fov_deg
-        )
+        if perception.camera_model == "joga_pinhole":
+            in_fov = joga_ball_in_image(self.ball_to_camera, self.cfg.ball.radius_m, perception)
+        else:
+            in_fov = ball_in_camera_fov(
+                self.ball_to_camera, perception.camera_horizontal_fov_deg, perception.camera_vertical_fov_deg
+            )
         return self.ball_to_camera, in_fov
 
     def _observe_ball(self, xyz, in_fov):
@@ -519,7 +536,13 @@ class SoccerBaseEnv(VecEnv, ABC):
         zero = torch.zeros_like(yaw)
         yaw_quat = quat_from_euler_xyz(zero, zero, yaw)
         relative_ball_yaw = quat_apply_inverse(yaw_quat, self.ball.data.root_pos_w - data.root_pos_w)
-        probability, occluded = ball_detection_probability(relative_ball_yaw, in_fov, cfg)
+        if cfg.camera_model == "joga_pinhole":
+            # Pure simulation stage: geometric observations, no invented fitted PAM,
+            # and no T2 body-occlusion / distance-dropout / planar-angle noise.
+            occluded = torch.zeros_like(in_fov)
+            probability = in_fov.float()
+        else:
+            probability, occluded = ball_detection_probability(relative_ball_yaw, in_fov, cfg)
         self.ball_in_view = in_fov & ~occluded
         observed = xyz
         detected = self.ball_in_view
@@ -537,7 +560,7 @@ class SoccerBaseEnv(VecEnv, ABC):
             probability = pam_diagnostics["detection_probability"]
             # The learned detection probability replaces DR body-occlusion/dropout heuristics.
             self.ball_in_view = in_fov
-        elif self.cfg.perception_mode == "dr" and self.cfg.observation_noise:
+        elif self.cfg.perception_mode == "dr" and self.cfg.observation_noise and cfg.camera_model == "t2_angular":
             detected = torch.rand(self.num_envs, device=self.device) < probability
             height = (self.camera_pos_w[:, 2] - self.ball.data.root_pos_w[:, 2]).clamp_min(0.1)
             noisy_yaw = relative_ball_yaw.clone()

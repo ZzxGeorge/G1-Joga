@@ -6,7 +6,8 @@
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.utils import configclass
 
-from legged_lab.envs.booster.soccer_base_cfg import SoccerBallCfg, SoccerCommandsCfg
+from legged_lab.assets.unitree_g1 import G1_RECEIVE_CFG
+from legged_lab.envs.booster.soccer_base_cfg import SoccerBallCfg, SoccerCommandsCfg, SoccerSceneSettings
 from legged_lab.envs.unitree.g1_soccer_cfg import G1SoccerBaseAgentCfg, G1SoccerBaseEnvCfg
 from legged_lab.mdp import soccer as mdp
 
@@ -37,7 +38,7 @@ class G1ReceiveRewardCfg:
     sole_contact = RewTerm(func=mdp.sole_contact, weight=-1.0)
     arm_waist_deviation = RewTerm(func=mdp.arm_waist_deviation, weight=-0.35)
     move_when_blind = RewTerm(func=mdp.move_when_blind, weight=-1.0)
-    neck_rate = RewTerm(func=mdp.neck_rate, weight=0.0)  # Stock G1 has no actuated neck.
+    neck_rate = RewTerm(func=mdp.neck_rate, weight=-0.005)
 
 
 @configclass
@@ -59,6 +60,7 @@ class G1ReceiveCurriculumCfg:
 @configclass
 class G1ReceiveEnvCfg(G1SoccerBaseEnvCfg):
     skill: str = "receive"
+    scene: SoccerSceneSettings = SoccerSceneSettings(robot=G1_RECEIVE_CFG)
     ball: SoccerBallCfg = SoccerBallCfg(
         radius_m=0.11,
         mass_kg=0.43,

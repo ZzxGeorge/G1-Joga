@@ -1,0 +1,87 @@
+{
+  "neck_repository": "https://github.com/mfpeticco/joga-neck",
+  "neck_commit": "8a3a47d82d0054b9400f6183380930ab24d597fe",
+  "neck_urdf_path": "dynamixel/urdf/joga_neck.urdf",
+  "neck_urdf_source_sha256": "386742ed0ee37ec14f825f841c588c5742990e45be975cfcad4874f0be3a6c8c",
+  "g1_mjcf_source_sha256": "1121a1894eaed4735e4d2f64edd76fdaef17143cd2a13ce4d6009ffc6bfaff19",
+  "demo_source": "https://joga.csail.mit.edu/demo/assets/skills.json?v=4",
+  "demo_source_sha256": "55709c4b37eaf7ef786d301fd23acd795f81cf80f05b4f7d11e1245f6db0859b",
+  "retrieved_on": "2026-12-10",
+  "intrinsics": {
+    "fx": 249.496,
+    "fy": 249.371,
+    "cx": 206.358,
+    "cy": 206.038,
+    "width": 416,
+    "height": 416,
+    "ball_radius": 0.11
+  },
+  "neck_mount_pos": [
+    0.01941018,
+    0.00160848,
+    0.3031141
+  ],
+  "neck_mount_quat_wxyz": [
+    0.69906588,
+    0.01245233,
+    -0.01986693,
+    0.71467275
+  ],
+  "joint_names": [
+    "left_hip_pitch_joint",
+    "left_hip_roll_joint",
+    "left_hip_yaw_joint",
+    "left_knee_joint",
+    "left_ankle_pitch_joint",
+    "left_ankle_roll_joint",
+    "right_hip_pitch_joint",
+    "right_hip_roll_joint",
+    "right_hip_yaw_joint",
+    "right_knee_joint",
+    "right_ankle_pitch_joint",
+    "right_ankle_roll_joint",
+    "waist_yaw_joint",
+    "waist_roll_joint",
+    "waist_pitch_joint",
+    "neck_revolute_1",
+    "neck_revolute_2",
+    "left_shoulder_pitch_joint",
+    "left_shoulder_roll_joint",
+    "left_shoulder_yaw_joint",
+    "left_elbow_joint",
+    "left_wrist_roll_joint",
+    "left_wrist_pitch_joint",
+    "left_wrist_yaw_joint",
+    "right_shoulder_pitch_joint",
+    "right_shoulder_roll_joint",
+    "right_shoulder_yaw_joint",
+    "right_elbow_joint",
+    "right_wrist_roll_joint",
+    "right_wrist_pitch_joint",
+    "right_wrist_yaw_joint"
+  ],
+  "neck_kp": [
+    6.598042715801079,
+    5.9210751771615575
+  ],
+  "neck_kd": [
+    0.15478643110593085,
+    0.1366540078891292
+  ],
+  "neck_armature": [
+    0.00117,
+    0.00132
+  ],
+  "neck_command_delay_s": 0.01,
+  "neck_default_yaw_pitch": [
+    0.0,
+    1.0
+  ],
+  "receiving_neck_default_yaw_pitch": [
+    0.0,
+    0.38
+  ],
+  "camera_axes": "+X forward, +Y left, +Z up",
+  "projection_note": "Rectified detector image bounds, following the released demo; device curved rectification mask unavailable.",
+  "adaptation": "Neck visuals omitted; joint kinematics, masses and inertias retained. No rendered camera sensor."
+}

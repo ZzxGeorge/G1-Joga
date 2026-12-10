@@ -163,7 +163,10 @@ PAM 在 PPO 训练期间处于 eval 模式且全部参数冻结，不进入 PPO 
 # G1 rev 1.0 compatibility
 
 The PAM feature layout and checkpoints described in this guide currently target T2.
-The stock `g1_29dof_rev_1_0` has no actuated neck; its environment rejects PAM mode
-before simulation starts. Use `dr` or `ideal` for G1 until a separate feature layout,
-camera calibration and real paired dataset are implemented. See [G1_JOGA_BASELINE.md](G1_JOGA_BASELINE.md).
+The G1 simulation now adds the author's Joga neck (29 body + 2 neck joints) and uses
+the published +X-forward geometric camera. Its environment still rejects T2 PAM
+checkpoints: axes, joints and model provenance differ. Use `dr` or `ideal` for the
+current geometry-only simulation stage; no hardware calibration is needed for it.
+A full PAM reproduction requires a compatible fitted artifact or dataset.
+See [G1_JOGA_BASELINE.md](G1_JOGA_BASELINE.md).
 

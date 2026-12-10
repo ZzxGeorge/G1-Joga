@@ -1,0 +1,12 @@
+{
+  "description": "Original G1 body + soccer foot hulls + attributed Joga neck kinematics and inertias; no rendered camera.",
+  "neck_source": "https://github.com/mfpeticco/joga-neck",
+  "neck_commit": "8a3a47d82d0054b9400f6183380930ab24d597fe",
+  "sha256": {
+    "g1_29dof_rev_1_0_soccer.urdf": "1f8fe54fde69b82df14c0a0ef3f0de953127062735342f785f06578c6dee89b4",
+    "joga_neck/joga_neck_kinematics.urdf": "63d27df8af676f4b8aea5831ac22efdcce4600eef91b73657711a3604558de11",
+    "joga_reference.json": "ae24306efaabbfbcd26d53c3000842d9791b5bb24a66f699bd160efbe334040b",
+    "g1_31dof_joga.urdf": "bba90254267cad7056b0d7baf34cb44856bee0066a2424ef812ef3c1bf03fd11",
+    "joga_neck/LICENSE": "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411"
+  }
+}
