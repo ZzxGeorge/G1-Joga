@@ -1,0 +1,51 @@
+version: v1
+
+image: 192.168.6.2:5000/ai/booster-train:isaaclab2.3.1_isaacsim5.1.0
+
+# resources:
+#   gpu: 1
+#   cpu: 4
+#   memory: "16Gi"
+
+command: |
+  #!/usr/bin/env bash
+  set -euo pipefail
+
+  cd /workspace/project
+
+  echo "Current directory:"
+  pwd
+
+  echo "Project files:"
+  ls -la
+
+  echo "Upgrade packaging tools for building evdev..."
+  python -m pip install --user -U "packaging>=24.2" wheel
+
+  echo "Install booster_lab package..."
+  python -m pip install --user --no-build-isolation -e .
+
+  echo "Install local rsl_rl package..."
+  python -m pip install --user --no-build-isolation -e ./rsl_rl
+
+  echo "Set PYTHONPATH to use local rsl_rl..."
+  export PYTHONPATH="/workspace/project/rsl_rl:/workspace/project:${PYTHONPATH:-}"
+  # Configure logger credentials externally; never commit API keys.
+
+
+  echo "Check rsl_rl import path..."
+  python - <<'PY'
+  import rsl_rl
+  import rsl_rl.utils
+  print("rsl_rl path:", rsl_rl.__file__)
+  print("rsl_rl.utils path:", rsl_rl.utils.__file__)
+  from rsl_rl.utils import AMPLoader
+  print("AMPLoader import OK")
+  PY
+
+  echo "Start training..."
+  python legged_lab/scripts/train.py \
+    --task=t2_walk \
+    --headless \
+    --logger=swanlab \
+    --num_envs=4096

@@ -1,0 +1,25 @@
+# Python bytecode and build artifacts
+__pycache__/
+*.pyc
+*.egg-info
+
+# Editor and IDE settings
+.vscode
+
+# Output and log files
+outputs/
+logs/
+MUJOCO_LOG.TXT
+.history
+wandb/
+Exported_policy/
+tmp/
+
+# AMP dataset - don't track bulky motion files
+legged_lab/envs/booster/datasets/
+
+# Shell scripts
+run_bash.sh
+
+# macOS system files
+.DS_Store

@@ -1,0 +1,97 @@
+"""Small Isaac Lab runtime check before committing to a soccer training run.
+
+Example: python legged_lab/scripts/smoke_soccer.py --task t2_soccer_receive --headless
+Runs no optimizer and writes no training checkpoint.
+"""
+
+import argparse
+
+from isaaclab.app import AppLauncher
+
+from legged_lab.utils.cli_args import add_soccer_perception_args, update_soccer_perception_cfg
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    "--task",
+    choices=[f"{robot}_soccer_{s}" for robot in ("t2", "g1") for s in ("dribble", "pass", "shoot", "receive")],
+    default="t2_soccer_dribble",
+)
+parser.add_argument("--num_envs", type=int, default=16)
+parser.add_argument("--steps", type=int, default=100)
+parser.add_argument("--iteration", type=int, default=0, help="Exercise a specific curriculum stage.")
+add_soccer_perception_args(parser)
+AppLauncher.add_app_launcher_args(parser)
+args = parser.parse_args()
+launcher = AppLauncher(args)
+
+import torch
+
+from legged_lab.envs import task_registry
+
+
+def main():
+    cfg, _ = task_registry.get_cfgs(args.task)
+    update_soccer_perception_cfg(cfg, args)
+    cfg.scene.num_envs = args.num_envs
+    cfg.device = args.device
+    env = task_registry.get_task_class(args.task)(cfg, args.headless)
+    try:
+        env.set_training_iteration(args.iteration)
+        ids = torch.arange(env.num_envs, device=env.device)
+        env.reset(ids)
+        env._update_observations(ids)
+        obs, extras = env.get_observations()
+        expected_actions = len(cfg.robot.control_joint_names)
+        expected_actor = cfg.robot.history_length * (14 + 3 * expected_actions)
+        assert env.num_actions == expected_actions
+        assert obs.shape == (args.num_envs, expected_actor), obs.shape
+        assert extras["observations"]["critic"].shape == (args.num_envs, expected_actor + 21)
+        assert env.ball_history.shape == (args.num_envs, cfg.domain_rand.ball_delay_max_steps + 1, 4)
+        assert torch.allclose(env._camera_mount_quat.norm(dim=-1), torch.ones(args.num_envs, device=env.device))
+        if env.pam is not None:
+            assert not env.pam.model.training
+            assert all(not parameter.requires_grad for parameter in env.pam.model.parameters())
+        for sensor in env.ground_sensors + env.self_sensors:
+            assert sensor.data.force_matrix_w is not None
+            assert sensor.data.force_matrix_w.shape[0:2] == (args.num_envs, 1)
+            assert torch.isfinite(sensor.data.force_matrix_w).all()
+        ground_contact_frames = 0
+        history = env.actor_history.clone()
+        env.get_observations()
+        assert torch.equal(history, env.actor_history), "Observation reads must not advance history."
+        for _ in range(args.steps):
+            # Small perturbations exercise all actuator and sensor paths.
+            actions = 0.05 * torch.randn(env.num_envs, env.num_actions, device=env.device)
+            obs, reward, done, extras = env.step(actions)
+            assert torch.isfinite(obs).all()
+            assert torch.isfinite(extras["observations"]["critic"]).all()
+            assert torch.isfinite(reward).all()
+            assert reward.shape == done.shape == (args.num_envs,)
+            ground_contact_frames += int(env.soccer_state["ground_contact"].any(-1).sum().item())
+            perception = extras["perception"]
+            assert torch.isfinite(perception["ball_camera_position"]).all()
+            assert (
+                (perception["ball_delay_steps"] >= 0)
+                & (perception["ball_delay_steps"] <= cfg.domain_rand.ball_delay_max_steps)
+            ).all()
+            assert torch.allclose(perception["ball_delay_ms"], perception["ball_delay_steps"] * env.step_dt * 1000)
+            if abs(cfg.perception.vision_fps * env.step_dt - 1.0) < 1e-6:
+                assert perception["vision_update"].all()
+            if cfg.skill == "receive":
+                assert (env.command == 0).all()
+        if args.steps >= 100:
+            assert ground_contact_frames > 0, "No terrain-filtered foot contacts observed; inspect collision filters."
+        print(
+            f"PASS: {args.task}, actions={expected_actions}, actor={expected_actor},"
+            f" critic={expected_actor + 21}, steps={args.steps},"
+            f" ground_contacts={ground_contact_frames}"
+        )
+    finally:
+        env.sim.stop()
+        env.sim.clear_all_callbacks()
+        env.sim.clear_instance()
+
+
+if __name__ == "__main__":
+    main()
+    launcher.app.close()

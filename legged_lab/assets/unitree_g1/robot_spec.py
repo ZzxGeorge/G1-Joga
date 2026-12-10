@@ -1,0 +1,100 @@
+"""G1 rev 1.0 joint order and engineering control defaults; no simulator imports.
+
+Effort/velocity limits are from the supplied g1_29dof_rev_1_0.urdf.
+PD gains, armature, initial pose and zero command delay are simulation starting
+values, not identified hardware parameters or unpublished Joga settings.
+"""
+
+CONTROL_JOINT_NAMES = (
+    "left_hip_pitch_joint",
+    "left_hip_roll_joint",
+    "left_hip_yaw_joint",
+    "left_knee_joint",
+    "left_ankle_pitch_joint",
+    "left_ankle_roll_joint",
+    "right_hip_pitch_joint",
+    "right_hip_roll_joint",
+    "right_hip_yaw_joint",
+    "right_knee_joint",
+    "right_ankle_pitch_joint",
+    "right_ankle_roll_joint",
+    "waist_yaw_joint",
+    "waist_roll_joint",
+    "waist_pitch_joint",
+    "left_shoulder_pitch_joint",
+    "left_shoulder_roll_joint",
+    "left_shoulder_yaw_joint",
+    "left_elbow_joint",
+    "left_wrist_roll_joint",
+    "left_wrist_pitch_joint",
+    "left_wrist_yaw_joint",
+    "right_shoulder_pitch_joint",
+    "right_shoulder_roll_joint",
+    "right_shoulder_yaw_joint",
+    "right_elbow_joint",
+    "right_wrist_roll_joint",
+    "right_wrist_pitch_joint",
+    "right_wrist_yaw_joint",
+)
+
+# After fixed-joint merging: head/logo -> torso, pelvis_contour -> pelvis.
+# Empty waist links and rubber-hand links without collisions are excluded.
+COLLISION_BODY_NAMES = (
+    "pelvis",
+    "left_hip_pitch_link",
+    "left_hip_roll_link",
+    "left_hip_yaw_link",
+    "left_knee_link",
+    "left_ankle_pitch_link",
+    "left_ankle_roll_link",
+    "right_hip_pitch_link",
+    "right_hip_roll_link",
+    "right_hip_yaw_link",
+    "right_knee_link",
+    "right_ankle_pitch_link",
+    "right_ankle_roll_link",
+    "torso_link",
+    "left_shoulder_pitch_link",
+    "left_shoulder_roll_link",
+    "left_shoulder_yaw_link",
+    "left_elbow_link",
+    "left_wrist_roll_link",
+    "left_wrist_pitch_link",
+    "left_wrist_yaw_link",
+    "right_shoulder_pitch_link",
+    "right_shoulder_roll_link",
+    "right_shoulder_yaw_link",
+    "right_elbow_link",
+    "right_wrist_roll_link",
+    "right_wrist_pitch_link",
+    "right_wrist_yaw_link",
+)
+
+DEFAULT_JOINT_POS = {name: 0.0 for name in CONTROL_JOINT_NAMES}
+DEFAULT_JOINT_POS.update(
+    {
+        "left_hip_pitch_joint": -0.20,
+        "right_hip_pitch_joint": -0.20,
+        "left_knee_joint": 0.42,
+        "right_knee_joint": 0.42,
+        "left_ankle_pitch_joint": -0.22,
+        "right_ankle_pitch_joint": -0.22,
+        "left_shoulder_pitch_joint": 0.35,
+        "right_shoulder_pitch_joint": 0.35,
+        "left_shoulder_roll_joint": 0.16,
+        "right_shoulder_roll_joint": -0.16,
+        "left_elbow_joint": 0.8,
+        "right_elbow_joint": 0.8,
+    }
+)
+
+# Each group: expressions, effort [Nm], velocity [rad/s], Kp, Kd, armature [kg m^2].
+MOTOR_GROUPS = {
+    "hip_pitch_yaw": ([".*_hip_pitch_joint", ".*_hip_yaw_joint"], 88.0, 32.0, 100.0, 3.0, 0.01),
+    "hip_roll_knee": ([".*_hip_roll_joint", ".*_knee_joint"], 139.0, 20.0, 150.0, 4.0, 0.01),
+    "ankles": ([".*_ankle_pitch_joint", ".*_ankle_roll_joint"], 35.0, 30.0, 40.0, 2.0, 0.01),
+    "waist_yaw": (["waist_yaw_joint"], 88.0, 32.0, 150.0, 4.0, 0.01),
+    "waist_tilt": (["waist_roll_joint", "waist_pitch_joint"], 35.0, 30.0, 80.0, 2.0, 0.01),
+    "arms": ([".*_shoulder_.*", ".*_elbow_joint", ".*_wrist_roll_joint"], 25.0, 37.0, 40.0, 2.0, 0.001),
+    "wrist_pitch_yaw": ([".*_wrist_pitch_joint", ".*_wrist_yaw_joint"], 5.0, 22.0, 10.0, 0.5, 0.001),
+}

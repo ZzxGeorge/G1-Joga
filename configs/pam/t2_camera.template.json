@@ -1,0 +1,18 @@
+{
+  "image_width": null,
+  "image_height": null,
+  "fx": null,
+  "fy": null,
+  "cx": null,
+  "cy": null,
+  "u_sign": null,
+  "v_sign": null,
+  "rectified": true,
+  "stream_id": null,
+  "camera_body_name": "head_pitch_link",
+  "camera_offset_m": [0.08622, 0.0, 0.08288],
+  "camera_orientation_wxyz": [0.46229037, 0.0, 0.88672860, 0.0],
+  "camera_horizontal_fov_deg": 105.0,
+  "camera_vertical_fov_deg": 94.0,
+  "ball_radius_m": 0.11
+}
