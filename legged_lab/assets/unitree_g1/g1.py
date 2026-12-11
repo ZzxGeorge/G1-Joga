@@ -6,14 +6,31 @@ The original G1 body and soccer foot hulls are retained; neck visuals are omitte
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import DelayedPDActuatorCfg
 from isaaclab.assets import ArticulationCfg
+from isaaclab.sim.utils import clone
 
 from legged_lab.assets import ISAAC_ASSET_DIR
+from legged_lab.utils.contact_filters import apply_self_collision_exclusions
 
-from .robot_spec import DEFAULT_JOINT_POS, MOTOR_GROUPS
+from .robot_spec import DEFAULT_JOINT_POS, MOTOR_GROUPS, SELF_COLLISION_EXCLUDED_BODY_PAIRS
 from .soccer_actuator import G1SoccerPDActuatorCfg
+
+
+@clone
+def spawn_g1_soccer(prim_path, cfg, translation=None, orientation=None, **kwargs):
+    """Restore Joga's physical exclusions before Isaac Lab clones the robot.
+
+    Applying them after InteractiveScene construction is too late to guarantee
+    that the source used for PhysX replication already contains the filters.
+    """
+    prim = sim_utils.spawn_from_urdf(prim_path, cfg, translation, orientation, **kwargs)
+    apply_self_collision_exclusions(prim.GetStage(), str(prim.GetPath()), SELF_COLLISION_EXCLUDED_BODY_PAIRS)
+    print(f"[INFO] G1 physical self-collision exclusions: {len(SELF_COLLISION_EXCLUDED_BODY_PAIRS)} pairs", flush=True)
+    return prim
+
 
 G1_SOCCER_CFG = ArticulationCfg(
     spawn=sim_utils.UrdfFileCfg(
+        func=spawn_g1_soccer,
         asset_path=f"{ISAAC_ASSET_DIR}/unitree_g1/g1_31dof_joga.urdf",
         fix_base=False,
         root_link_name="pelvis",

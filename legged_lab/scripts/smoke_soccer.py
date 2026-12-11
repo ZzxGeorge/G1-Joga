@@ -19,12 +19,16 @@ parser.add_argument(
 parser.add_argument("--num_envs", type=int, default=16)
 parser.add_argument("--steps", type=int, default=100)
 parser.add_argument("--iteration", type=int, default=0, help="Exercise a specific curriculum stage.")
+parser.add_argument(
+    "--default_pose", action="store_true", help="No policy: hold default joint targets on a plane, with noise/DR off."
+)
 add_soccer_perception_args(parser)
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
 launcher = AppLauncher(args)
 
 import torch
+from isaaclab.utils.math import quat_apply
 
 from legged_lab.envs import task_registry
 
@@ -34,6 +38,11 @@ def main():
     update_soccer_perception_cfg(cfg, args)
     cfg.scene.num_envs = args.num_envs
     cfg.device = args.device
+    if args.default_pose:
+        cfg.scene.terrain_type = "plane"
+        cfg.scene.terrain_generator = None
+        cfg.observation_noise = False
+        cfg.domain_randomization = False
     env = task_registry.get_task_class(args.task)(cfg, args.headless)
     try:
         env.set_training_iteration(args.iteration)
@@ -56,13 +65,17 @@ def main():
             assert sensor.data.force_matrix_w.shape[0:2] == (args.num_envs, 1)
             assert torch.isfinite(sensor.data.force_matrix_w).all()
         ground_contact_frames = 0
+        resets = 0
         history = env.actor_history.clone()
         env.get_observations()
         assert torch.equal(history, env.actor_history), "Observation reads must not advance history."
-        for _ in range(args.steps):
+        for step in range(args.steps):
             # Small perturbations exercise all actuator and sensor paths.
-            actions = 0.05 * torch.randn(env.num_envs, env.num_actions, device=env.device)
+            actions = torch.zeros(env.num_envs, env.num_actions, device=env.device)
+            if not args.default_pose:
+                actions.normal_(std=0.05)
             obs, reward, done, extras = env.step(actions)
+            resets += int(done.sum().item())
             assert torch.isfinite(obs).all()
             assert torch.isfinite(extras["observations"]["critic"]).all()
             assert torch.isfinite(reward).all()
@@ -79,12 +92,28 @@ def main():
                 assert perception["vision_update"].all()
             if cfg.skill == "receive":
                 assert (env.command == 0).all()
+            if args.default_pose and (step == 0 or (step + 1) % max(1, round(1 / env.step_dt)) == 0):
+                # Report env 0: foot-frame height is NOT the height of the lowest collision vertex.
+                quats = env.robot.data.body_quat_w[0, env.foot_ids]
+                axis = torch.zeros(2, 3, device=env.device)
+                axis[:, 0] = 1
+                foot_x = quat_apply(quats, axis)
+                pitch = torch.atan2(-foot_x[:, 2], foot_x[:, :2].norm(dim=-1)) * (180 / torch.pi)
+                height = env.robot.data.body_pos_w[0, env.foot_ids, 2] - env.scene.env_origins[0, 2]
+                root_height = env.robot.data.root_pos_w[0, 2] - env.scene.env_origins[0, 2]
+                forces = env._ground_forces()[0].norm(dim=-1)
+                print(
+                    f"[ASSET] t={(step + 1) * env.step_dt:.2f}s root_z={root_height.item():.3f}m"
+                    f" foot_frame_z(L/R)={height.tolist()}m foot_pitch(L/R)={pitch.tolist()}deg"
+                    f" ground_force(L/R)={forces.tolist()}N resets(all_envs)={resets}",
+                    flush=True,
+                )
         if args.steps >= 100:
             assert ground_contact_frames > 0, "No terrain-filtered foot contacts observed; inspect collision filters."
         print(
             f"PASS: {args.task}, actions={expected_actions}, actor={expected_actor},"
             f" critic={expected_actor + 21}, steps={args.steps},"
-            f" ground_contacts={ground_contact_frames}"
+            f" ground_contacts={ground_contact_frames}, resets={resets}"
         )
     finally:
         env.sim.stop()

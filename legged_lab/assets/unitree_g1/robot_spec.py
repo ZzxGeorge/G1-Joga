@@ -41,6 +41,18 @@ NECK_JOINT_NAMES = ("neck_revolute_1", "neck_revolute_2")
 # Same order as the author's published 31-joint skill configuration.
 CONTROL_JOINT_NAMES = BODY_JOINT_NAMES[:15] + NECK_JOINT_NAMES + BODY_JOINT_NAMES[15:]
 
+# Author's g1_joga_neck.xml <contact>, pinned at 8a3a47d82d0054b9400f6183380930ab24d597fe.
+# Full foot hulls overlap the knee-mounted brace even at the default pose.
+# These grandparent/grandchild pairs are not covered by adjacent-link filtering.
+SELF_COLLISION_EXCLUDED_BODY_PAIRS = (
+    ("left_elbow_link", "left_wrist_pitch_link"),
+    ("right_elbow_link", "right_wrist_pitch_link"),
+    ("pelvis", "right_hip_roll_link"),
+    ("pelvis", "left_hip_roll_link"),
+    ("left_knee_link", "left_ankle_roll_link"),
+    ("right_knee_link", "right_ankle_roll_link"),
+)
+
 # After fixed-joint merging: head/logo -> torso, pelvis_contour -> pelvis.
 # Empty waist links and rubber-hand links without collisions are excluded.
 COLLISION_BODY_NAMES = (

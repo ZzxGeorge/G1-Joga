@@ -455,3 +455,14 @@ python legged_lab/scripts/play.py --task t2_soccer_dribble --num_envs 1 --ball_v
 - **统一发布完成**：完整工程首次提交 `64c3e7db48c963831a96fb246d389202d0bca9e4` 已推送至新仓库 `zzx/JOGA`，默认 HEAD 已切换并核验一致。共 302 个已跟踪文件，包含两种机器人的源码、模型、配置和测试。
 - 确认旧 T2/G1 分支在本地发布副本均有对应完整提交后，已以精确提交校验原子删除远端 `zzx/T2-JOGA` 与 `zzx/g1-JOGA`。旧发布副本转为本地归档，避免再次恢复拆分发布。
 - 根目录当前分支为 `zzx/JOGA`，上游为 `joga/zzx/JOGA`，后续直接 `git push` 更新团队仓库。个人 origin/main 继续作为镜像保留；没有推送 Gitee，也不改动其他贡献者分支。
+
+### 2026-12-11：排查 G1 播放时悬空与脚尖支撑，恢复物理碰撞排除
+
+- 用户使用 `g1_soccer_dribble`、32 个环境，加载 `2026-12-10_18-26-41_joga31_dr_seed42`；反馈视觉上悬停一段时间，多数时间脚尖触地。本地没有该 checkpoint，也没有 Isaac Lab/Isaac Sim，不能直接复现其 rollout。
+- 当前资产配置 `fix_base=False`、`disable_gravity=False`；静态默认姿态双脚为平足，最低足部碰撞点高于生成平面约 0.021667 m。URDF 总质量约 33.494683 kg，检查未发现非正定或违反惯性三角不等式的连杆惯量。未发现明显单位/默认姿态错误；这些静态结论不替代导入后 PhysX 状态验证。
+- 确认漏项：足球副本将脚底四点球形碰撞体换成完整脚掌凸包，同时开启全身自碰撞，却没有恢复 JOGA 作者公开 MJCF 的六对 `contact/exclude`。左右 knee_link 与同侧 ankle_roll_link 是祖孙刚体，不能依赖直接父子关节的默认碰撞过滤。
+- 离线按实际 URDF/default pose 计算 FK，以网格凸包和线性规划检查非相邻刚体交叠；双侧膝部支架—脚掌均有交叠，交集可容纳半径约 12.3373 mm 的球。此数值是交集内切球半径，不是沿某个方向的穿透深度。30 个碰撞几何的静态检查中没有检出其他非相邻凸包交叠；圆柱使用 128 边近似，不代表所有运动姿态都无碰撞。离线脚本/报告保存在忽略目录 `outputs/audit_g1_colliders.py` 和 `outputs/g1_collision_audit.json`，SciPy 仅为本地审计依赖。
+- 在 G1 `robot_spec.py` 保存作者六对排除（左右肘—腕 pitch、骨盆—左右髋 roll、左右膝—同侧脚掌）；通过 `g1.py::spawn_g1_soccer` 在源资产生成后、环境克隆及 PhysX 复制前写入 `UsdPhysics.FilteredPairsAPI`。这是物理响应过滤；保留其他自碰撞、地面与球接触，未改 T2 资产、任务或奖励。每次生成场景均应用过滤，不依赖重新转换 URDF 缓存。
+- `smoke_soccer.py` 新增 `--default_pose`：平地、关闭噪声/域随机化、零动作对应默认关节目标，不加载策略；输出根高度、左右脚原点高度/pitch、脚地接触力及自动重置计数，供云端区分资产响应与旧策略行为。脚原点高度不等于脚底间隙，PASS 不代表站立稳定或技能收敛。
+- 本地新增真实 USD 关系测试，覆盖克隆后目标路径重映射、既有排除保留、重复调用、非法刚体/路径拒绝及 G1 生成回调的接入。完整 CPU/USD 检查 99/99 通过，相关 Python 文件 Black/isort/Flake8 通过；未执行 GPU 仿真。已确认碰撞配置错误，但不能将用户全部悬空现象仅凭静态交叠归因于它；旧策略可能保留脚尖支撑习惯，修正后应先做云端默认姿态/单环境播放，再新开训练验证。
+- 用户授权将本次修正提交并同步到个人仓库 `ZzxGeorge/G1-Joga` 的 `main` 和团队仓库 `Soccer-BFM/JOGA_reproduction` 的 `zzx/JOGA`；推送前已核验两者均位于 `c2c461a0d6ef1ed28762a0aafbf0a980d7ea0d9e`，采用同一普通提交向前更新，最终状态以远端核验为准。

@@ -19,6 +19,15 @@
 原始 `g1_29dof_rev_1_0.urdf` 保持逐字节不变。
 这项适配提供脚面碰撞，尚未经过真实脚球接触标定。
 
+完整脚掌凸包会与小腿上的连杆支架凸包交叠，不能依赖父子刚体的默认碰撞过滤：
+两者之间还隔着 `ankle_pitch_link`。运行时通过 `g1.py::spawn_g1_soccer`
+在资产生成阶段写入 `UsdPhysics.FilteredPairsAPI`，早于环境克隆及 PhysX 复制。
+`robot_spec.py::SELF_COLLISION_EXCLUDED_BODY_PAIRS` 对齐作者固定版本
+[`g1_joga_neck.xml` 的 contact/exclude](https://github.com/mfpeticco/joga-neck/blob/8a3a47d82d0054b9400f6183380930ab24d597fe/dynamixel/urdf/g1/g1_joga_neck.xml)：
+左右肘—腕 pitch、骨盆—左右髋 roll、左右膝部—同侧脚掌，共六对。
+其他自碰撞及脚球、脚地碰撞继续保留；这不是接触传感器读数过滤。
+过滤在每次生成场景时写入，不需要删除已有 URDF 转换缓存。
+
 原始模型已经保存在本目录，可以直接重新生成并检查已有文件是否一致：
 
 ```bash

@@ -140,5 +140,76 @@ class SoccerUsdContactBindingTest(unittest.TestCase):
             configure(scene, SimpleNamespace(self_contact_sensors=True, collision_body_names=["trunk"]))
 
 
+@unittest.skipUnless(HAS_USD, "Loadable USD Python bindings are required for physical exclusion tests")
+class SoccerPhysicalCollisionFilterTest(unittest.TestCase):
+    def make_robot(self):
+        stage = Usd.Stage.CreateInMemory()
+        root = "/World/envs/env_0/Robot"
+        for name in ("knee", "foot", "other"):
+            body = UsdGeom.Xform.Define(stage, f"{root}/{name}").GetPrim()
+            UsdPhysics.RigidBodyAPI.Apply(body)
+        return stage, root
+
+    def test_exclusions_remap_into_each_cloned_environment(self):
+        stage, root = self.make_robot()
+        filters.apply_self_collision_exclusions(stage, root, [("knee", "foot")])
+        for i in range(1, 4):
+            clone = UsdGeom.Xform.Define(stage, f"/World/envs/env_{i}").GetPrim()
+            clone.GetInherits().AddInherit("/World/envs/env_0")
+        for i in range(4):
+            path = f"/World/envs/env_{i}/Robot"
+            knee = stage.GetPrimAtPath(path + "/knee")
+            actual = UsdPhysics.FilteredPairsAPI(knee).GetFilteredPairsRel().GetTargets()
+            self.assertEqual([str(p) for p in actual], [path + "/foot"])
+            self.assertFalse(stage.GetPrimAtPath(path + "/other").HasAPI(UsdPhysics.FilteredPairsAPI))
+            self.assertFalse(stage.GetPrimAtPath(path).HasAPI(UsdPhysics.FilteredPairsAPI))
+
+    def test_existing_exclusions_are_preserved_and_repeated_calls_are_idempotent(self):
+        stage, root = self.make_robot()
+        knee = stage.GetPrimAtPath(root + "/knee")
+        UsdPhysics.FilteredPairsAPI.Apply(knee).CreateFilteredPairsRel().AddTarget(root + "/other")
+        for _ in range(2):
+            filters.apply_self_collision_exclusions(stage, root, [("knee", "foot")])
+        actual = UsdPhysics.FilteredPairsAPI(knee).GetFilteredPairsRel().GetTargets()
+        self.assertEqual({str(p) for p in actual}, {root + "/other", root + "/foot"})
+        self.assertEqual(len(actual), 2)
+
+    def test_invalid_pairs_fail_before_any_stage_mutation(self):
+        for pair in (("knee", "missing"), ("knee", "knee"), ("knee", "../Ball")):
+            stage, root = self.make_robot()
+            before = stage.GetRootLayer().ExportToString()
+            with self.assertRaises(ValueError):
+                filters.apply_self_collision_exclusions(stage, root, [("knee", "foot"), pair])
+            self.assertEqual(before, stage.GetRootLayer().ExportToString())
+
+    def test_g1_spawn_restores_all_author_pairs_before_returning_source_robot(self):
+        spec = load_file("g1_collision_spec_test", "legged_lab/assets/unitree_g1/robot_spec.py")
+        stage = Usd.Stage.CreateInMemory()
+        path = "/World/envs/env_0/Robot"
+        root = UsdGeom.Xform.Define(stage, path).GetPrim()
+        for name in spec.COLLISION_BODY_NAMES:
+            UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, path + "/" + name).GetPrim())
+        tree = ast.parse((ROOT / "legged_lab/assets/unitree_g1/g1.py").read_text(encoding="utf-8"))
+        function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "spawn_g1_soccer")
+        function.decorator_list = []  # Exercise the callback before Isaac Lab's clone decorator runs.
+        namespace = {
+            "sim_utils": SimpleNamespace(spawn_from_urdf=lambda *args, **kwargs: root),
+            "apply_self_collision_exclusions": filters.apply_self_collision_exclusions,
+            "SELF_COLLISION_EXCLUDED_BODY_PAIRS": spec.SELF_COLLISION_EXCLUDED_BODY_PAIRS,
+        }
+        exec(compile(ast.Module(body=[function], type_ignores=[]), "g1.py", "exec"), namespace)
+        self.assertEqual(namespace["spawn_g1_soccer"](path, SimpleNamespace()), root)
+        for first, second in spec.SELF_COLLISION_EXCLUDED_BODY_PAIRS:
+            body = stage.GetPrimAtPath(path + "/" + first)
+            self.assertIn(
+                path + "/" + second, map(str, UsdPhysics.FilteredPairsAPI(body).GetFilteredPairsRel().GetTargets())
+            )
+        self.assertIn(("left_knee_link", "left_ankle_roll_link"), spec.SELF_COLLISION_EXCLUDED_BODY_PAIRS)
+        self.assertIn(("right_knee_link", "right_ankle_roll_link"), spec.SELF_COLLISION_EXCLUDED_BODY_PAIRS)
+        asset = next(n for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "G1_SOCCER_CFG")
+        spawn = next(kw.value for kw in asset.value.keywords if kw.arg == "spawn")
+        self.assertEqual(next(kw.value.id for kw in spawn.keywords if kw.arg == "func"), "spawn_g1_soccer")
+
+
 if __name__ == "__main__":
     unittest.main()

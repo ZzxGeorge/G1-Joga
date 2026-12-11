@@ -74,6 +74,21 @@ python legged_lab/scripts/play.py --task g1_soccer_dribble --num_envs 1
 执行器力矩/速度上限来自所选 URDF，PD 增益及 armature 是尚未辨识的仿真起点。
 默认根高度 0.80 m，初始姿态的静态正运动学计算给出脚底约 2.17 cm 的生成间隙。
 
+完整足部凸包需要排除与同侧小腿支架的虚假自碰撞。当前已按作者模型恢复六对
+物理碰撞排除，列表见 `robot_spec.py::SELF_COLLISION_EXCLUDED_BODY_PAIRS`，在环境克隆前写入。
+此前未包含这些排除的配置训练出的策略，需要在修正后重新评估，建议新开训练运行。
+
+若要区分资产接触异常与旧策略的脚尖支撑，可以先执行不加载 checkpoint 的检查：
+
+```bash
+python legged_lab/scripts/smoke_soccer.py --task g1_soccer_dribble --num_envs 1 --steps 250 --default_pose
+```
+
+此模式使用平地、关闭噪声和域随机化，并用 PD 保持默认关节角。
+每秒输出根高度、左右脚坐标系原点高度、脚部 pitch、脚地接触力及自动重置次数。
+脚坐标系原点高度不等于脚底离地间隙；最终 PASS 仅表示接口/有限值与接触检查通过，
+不能代替默认姿态的稳定性或动态技能验证。无图形界面时加 `--headless`。
+
 ## JOGA 几何相机与主动视觉
 
 相机参数不再使用 G1 原装 D435 或 T2。来源是作者的
