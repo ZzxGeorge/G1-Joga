@@ -26,6 +26,22 @@ def add_soccer_perception_args(parser):
     group.add_argument("--allow_synthetic_pam", action="store_true", help="Allow a synthetic PAM only for smoke tests.")
 
 
+def add_t2_dribble_args(parser):
+    parser.add_argument("--dribble_stage", choices=("touch", "straight", "full"), default=None)
+
+
+def update_t2_dribble_cfg(env_cfg, args, agent_cfg=None):
+    stage = getattr(args, "dribble_stage", None)
+    if not hasattr(env_cfg, "apply_training_stage"):
+        if stage is not None:
+            raise ValueError("--dribble_stage is only supported by t2_soccer_dribble.")
+        return
+    env_cfg.apply_training_stage(stage)
+    if agent_cfg is not None:
+        # Different stage logs/checkpoints cannot accidentally select each other's latest run.
+        agent_cfg.experiment_name = f"t2_soccer_dribble_{env_cfg.curriculum.stage}"
+
+
 def update_soccer_perception_cfg(env_cfg, args):
     mode = args.perception_mode
     checkpoint = args.pam_checkpoint

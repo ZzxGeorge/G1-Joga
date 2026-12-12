@@ -310,7 +310,8 @@ class OnPolicyRunner:
         # -- Episode info
         ep_string = ""
         if locs["ep_infos"]:
-            for key in locs["ep_infos"][0]:
+            # Episode-only metrics may first appear after the initial step of a rollout.
+            for key in dict.fromkeys(key for info in locs["ep_infos"] for key in info):
                 infotensor = torch.tensor([], device=self.device)
                 for ep_info in locs["ep_infos"]:
                     # handle scalar and zero dimensional tensor infos
@@ -356,7 +357,9 @@ class OnPolicyRunner:
             # everything else
             self.writer.add_scalar("Train/mean_reward", statistics.mean(locs["rewbuffer"]), locs["it"])
             self.writer.add_scalar("Train/mean_episode_length", statistics.mean(locs["lenbuffer"]), locs["it"])
-            if self.logger_type != "wandb" and self.logger_type != "swanlab":  # wandb and swanlab do not support non-integer x-axis logging
+            if (
+                self.logger_type != "wandb" and self.logger_type != "swanlab"
+            ):  # wandb and swanlab do not support non-integer x-axis logging
                 self.writer.add_scalar("Train/mean_reward/time", statistics.mean(locs["rewbuffer"]), self.tot_time)
                 self.writer.add_scalar(
                     "Train/mean_episode_length/time", statistics.mean(locs["lenbuffer"]), self.tot_time

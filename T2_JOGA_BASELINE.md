@@ -2,6 +2,9 @@
 
 本文说明统一工程中的 T2 配置。G1 配置见 [G1_JOGA_BASELINE.md](G1_JOGA_BASELINE.md)。
 
+**当前训练主线为 T2 dribble。分阶段探索训练、奖励与完整命令见
+[T2_DRIBBLE_TRAINING.md](T2_DRIBBLE_TRAINING.md)。默认阶段为 touch，用 `--dribble_stage` 选择 straight/full。**
+
 本仓库保存 T2 和 G1 足球开发版本，目标仓库为
 `https://github.com/Soccer-BFM/JOGA_reproduction`，统一分支为 `zzx/JOGA`。
 通过任务名选择机器人，不再按机器人拆分 Git 分支。
@@ -71,7 +74,7 @@ python legged_lab/scripts/play.py --task t2_soccer_dribble --num_envs 1
 | PAM | `legged_lab/perception/`、`legged_lab/scripts/*pam*.py` |
 | PPO runner | `rsl_rl/rsl_rl/runners/soccer_on_policy_runner.py` |
 
-基础环境目前仍有 T2 的关节、刚体和 PAM 特征绑定，不能仅替换模型来运行 G1。
+基础环境通过配置绑定机器人关节、刚体和感知参数；当前不再推进 G1 训练。
 
 ## 快照范围
 

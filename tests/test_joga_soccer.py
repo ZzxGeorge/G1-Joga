@@ -79,6 +79,7 @@ if torch is not None and not hasattr(torch, "Tensor"):
     raise RuntimeError("Incomplete PyTorch installation; finish installing dependencies before running tests.")
 if torch is not None:
     mdp = load_file("joga_test_mdp", "legged_lab/mdp/soccer.py")
+    exploration = load_file("t2_dribble_test_mdp", "legged_lab/mdp/t2_dribble.py")
     envelope = load_file("joga_test_envelope", "legged_lab/assets/booster_t2/torque_envelope.py")
 
 
@@ -255,13 +256,16 @@ class SoccerRewardTest(unittest.TestCase):
             "arm_waist_delta": z(16),
             "neck_vel": z(2),
             "neck_acc": z(2),
+            "dribble_approach_progress": z(),
+            "dribble_first_valid_touch": z().bool(),
+            "dribble_failed": z().bool(),
         }
         self.cfg = SimpleNamespace(pose_std_moving_rad=0.6, pose_std_standing_rad=0.3)
 
     def terms(self):
-        env = SimpleNamespace(soccer_state=self.s, cfg=SimpleNamespace(robot=self.cfg))
+        env = SimpleNamespace(soccer_state=self.s, cfg=SimpleNamespace(robot=self.cfg), step_dt=0.02)
         names = set().union(*(weights.keys() for weights in REWARD_WEIGHTS.values()))
-        return {name: getattr(mdp, name)(env) for name in names}
+        return {name: getattr(mdp if hasattr(mdp, name) else exploration, name)(env) for name in names}
 
     def test_zero_command_and_ball_origin_are_finite(self):
         for name, value in self.terms().items():

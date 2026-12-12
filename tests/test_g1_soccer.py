@@ -221,7 +221,12 @@ class G1IntegrationTest(unittest.TestCase):
             path = f"legged_lab/envs/unitree/g1_{skill}_cfg.py"
             g1 = class_values(path, f"G1{title}CurriculumCfg")
             t2 = class_values(f"legged_lab/envs/booster/t2_{skill}_cfg.py", f"T2{title}CurriculumCfg")
-            self.assertEqual(g1, t2)
+            # T2 dribble now has its own exploration stages; G1 keeps the paper schedule.
+            if skill == "dribble":
+                self.assertEqual(g1["resampling_s"], t2["resampling_s"])
+                self.assertNotIn("stage", g1)
+            else:
+                self.assertEqual(g1, t2)
             self.assertEqual(class_values(path, f"G1{title}EnvCfg")["skill"], skill)
             source = (ROOT / path).read_text(encoding="utf-8")
             self.assertIn(f"class G1{title}EnvCfg(G1SoccerBaseEnvCfg)", source)

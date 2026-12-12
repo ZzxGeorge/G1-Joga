@@ -35,6 +35,7 @@ parser.add_argument(
 # append RSL-RL cli arguments
 cli_args.add_rsl_rl_args(parser)
 cli_args.add_soccer_perception_args(parser)
+cli_args.add_t2_dribble_args(parser)
 # append AppLauncher cli args
 AppLauncher.add_app_launcher_args(parser)
 args_cli, hydra_args = parser.parse_known_args()
@@ -61,6 +62,7 @@ def play():
 
     env_class_name = args_cli.task
     env_cfg, agent_cfg = task_registry.get_cfgs(env_class_name)
+    cli_args.update_t2_dribble_cfg(env_cfg, args_cli, agent_cfg)
     cli_args.update_soccer_perception_cfg(env_cfg, args_cli)
 
     is_soccer = agent_cfg.runner_class_name == "SoccerOnPolicyRunner"

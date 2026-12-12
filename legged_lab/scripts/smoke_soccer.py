@@ -8,7 +8,12 @@ import argparse
 
 from isaaclab.app import AppLauncher
 
-from legged_lab.utils.cli_args import add_soccer_perception_args, update_soccer_perception_cfg
+from legged_lab.utils.cli_args import (
+    add_soccer_perception_args,
+    add_t2_dribble_args,
+    update_soccer_perception_cfg,
+    update_t2_dribble_cfg,
+)
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument(
@@ -23,6 +28,7 @@ parser.add_argument(
     "--default_pose", action="store_true", help="No policy: hold default joint targets on a plane, with noise/DR off."
 )
 add_soccer_perception_args(parser)
+add_t2_dribble_args(parser)
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
 launcher = AppLauncher(args)
@@ -35,6 +41,7 @@ from legged_lab.envs import task_registry
 
 def main():
     cfg, _ = task_registry.get_cfgs(args.task)
+    update_t2_dribble_cfg(cfg, args)
     update_soccer_perception_cfg(cfg, args)
     cfg.scene.num_envs = args.num_envs
     cfg.device = args.device

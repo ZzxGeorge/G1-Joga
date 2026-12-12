@@ -22,10 +22,14 @@ parser.add_argument("--task", type=str, default=None, help="Name of the task.")
 parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
 parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment")
 parser.add_argument("--save_path", type=str, default=".", help="Save path of logs.")
+parser.add_argument(
+    "--init_from", type=str, default=None, help="Soccer checkpoint for a NEW training run; no optimizer/clock."
+)
 
 # append RSL-RL cli arguments
 cli_args.add_rsl_rl_args(parser)
 cli_args.add_soccer_perception_args(parser)
+cli_args.add_t2_dribble_args(parser)
 # append AppLauncher cli args
 AppLauncher.add_app_launcher_args(parser)
 args_cli, hydra_args = parser.parse_known_args()
@@ -58,6 +62,7 @@ def train():
 
     env_class_name = args_cli.task
     env_cfg, agent_cfg = task_registry.get_cfgs(env_class_name)
+    cli_args.update_t2_dribble_cfg(env_cfg, args_cli, agent_cfg)
     cli_args.update_soccer_perception_cfg(env_cfg, args_cli)
     env_class = task_registry.get_task_class(env_class_name)
 
@@ -65,6 +70,10 @@ def train():
         env_cfg.scene.num_envs = args_cli.num_envs
 
     agent_cfg = cli_args.update_rsl_rl_cfg(agent_cfg, args_cli)
+    if args_cli.init_from and agent_cfg.resume:
+        raise ValueError("Use --init_from for a new stage OR --resume True for continuation, not both.")
+    if args_cli.init_from and agent_cfg.runner_class_name != "SoccerOnPolicyRunner":
+        raise ValueError("--init_from is currently supported only for soccer tasks.")
     env_cfg.scene.seed = agent_cfg.seed
 
     if args_cli.distributed:
@@ -98,6 +107,8 @@ def train():
         print(f"[INFO]: Loading model checkpoint from: {resume_path}")
         # load previously trained model
         runner.load(resume_path)
+    elif args_cli.init_from:
+        runner.initialize_from(os.path.abspath(os.path.expanduser(args_cli.init_from)))
 
     dump_yaml(os.path.join(log_dir, "params", "env.yaml"), env_cfg)
     dump_yaml(os.path.join(log_dir, "params", "agent.yaml"), agent_cfg)
