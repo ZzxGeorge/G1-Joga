@@ -507,3 +507,12 @@ python legged_lab/scripts/play.py --task t2_soccer_dribble --num_envs 1 --ball_v
 - T2 的 31 动作、321/342 维观测、相机外参/FOV/检测模型及电机参数不变。touch 关闭环境 DR 后，框架原有 DR 视觉延迟自然变为零；角噪声/检测概率以及执行器内部随机指令延迟仍保留，不宣称完全无感知/执行噪声。没有修改 G1 模型、训练配置或其他足球任务；既有 G1 回归仅调整为不再要求其课程与新 T2 探索课程完全相同。
 - 新增 `T2_DRIBBLE_TRAINING.md`，说明配置入口、奖励、阶段切换标准、W&B 指标、逐阶段训练/恢复/播放、两个 GitHub 远端推送和云端拉取命令；更新 T2 基线入口。
 - 本地完整 CPU/USD/W&B 离线检查 111/111 通过，涵盖阶段覆盖恢复、防重复进展/触球奖金、姿态/跌倒门限、事件奖励时间缩放、按回合聚合指标、重置隔离、阶段迁移/优化器/时钟及机器人标识检查。相关 Python 文件 Black/isort/Flake8 和 diff 空白检查通过；本机仍无 Isaac Lab/Isaac Sim，未执行本轮 GPU smoke、PPO rollout 或训练收敛验证。需由用户先在云端执行小规模 smoke 再训练。
+
+### 2026-12-12：播放时可视化足球指令与实际速度
+
+- 用户要求在球底部用箭头对比指令速度和实际运动方向。在 `play.py` 的有界面足球播放中默认启用，绿色为世界系指令 XY 速度，蓝色为球心实际世界系 XY 线速度；不再乘机器人姿态，不显示球的竖直速度或自转。
+- 新增 `legged_lab/utils/ball_velocity_visualizer.py`。使用本地圆柱/锥体与 Isaac Lab VisualizationMarkers 组成两支箭头，无额外 USD 下载或 pip 依赖；形状不带碰撞/质量。尾部位于球外侧，近球底高度，绿/蓝采用不同粗细和微小高度差，避免同方向时完全遮挡。
+- 共用速度—长度标尺，默认 1 m/s 对应 0.5 m，上限 1.5 m；速度小于 0.03 m/s 时隐藏该箭头。支持多环境独立方向/显隐、reset、随机命令重采样和固定 `--ball_velocity`。新增 `--ball_arrow_scale` 调整标尺，`--hide_ball_velocity_arrows` 关闭；headless 不创建 marker。
+- 足球公共 `step(actions, render=True)` 增加可选渲染开关，原有调用默认行为不变；play 先完成物理更新与 reset，再更新箭头并渲染一次，避免用上一步球位置显示箭头。固定命令在 reset 后、绘制前重新覆盖并刷新最后一帧 actor command，避免箭头短暂显示 reset 随机命令；不推进观测历史。
+- 没有更改训练奖励、观测维度、动作、电机或足球物理参数；说明已补充到 `T2_DRIBBLE_TRAINING.md`。本轮在用户已提交的本地 `3f04ff6` 基础上修改工作树，不提交、不推送。
+- 新增 CPU 检查覆盖四个世界方向与球底锚点、速度比例及上限、零速度/纯竖直速度隐藏、输入不变性、多环境显隐与重新出现、手动命令 reset 同步。完整 CPU/USD/W&B 离线回归 116/116 通过，相关文件 Black/isort/Flake8 及 diff 空白检查通过；本机没有 Isaac Lab/Isaac Sim，尚未执行真实 viewport 或 GPU 渲染验收。

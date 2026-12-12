@@ -31,6 +31,10 @@ parser.add_argument(
     metavar=("VX", "VY"),
     help="World-frame ball velocity command for soccer playback.",
 )
+parser.add_argument("--hide_ball_velocity_arrows", action="store_true", help="Hide soccer ball velocity arrows.")
+parser.add_argument(
+    "--ball_arrow_scale", type=float, default=0.5, help="Arrow metres per 1 m/s (length capped at 1.5 m)."
+)
 
 # append RSL-RL cli arguments
 cli_args.add_rsl_rl_args(parser)
@@ -54,6 +58,16 @@ from legged_lab.envs import *  # noqa:F401, F403
 from legged_lab.utils import task_registry
 from legged_lab.utils.cli_args import update_rsl_rl_cfg
 from rsl_rl.runners import AmpOnPolicyRunner, OnPolicyRunner, SoccerOnPolicyRunner
+
+
+def _override_soccer_ball_command(env, velocity):
+    """Keep a manual command in sync with the current observation, including after resets."""
+    env.command[:, :2] = torch.tensor(velocity, device=env.device)
+    env.command_remaining[:] = 1e9
+    start = 6 + 3 * env.num_actions
+    env.actor_history[:, -1, start : start + 3] = env.command
+    env.actor_obs = env.actor_history.flatten(1)
+    return env.get_observations()[0]
 
 
 def play():
@@ -113,6 +127,12 @@ def play():
         runner.alg.policy, normalizer=runner.obs_normalizer, path=export_model_dir, filename="policy.onnx"
     )
 
+    ball_arrows = None
+    if is_soccer and not args_cli.headless and not args_cli.hide_ball_velocity_arrows:
+        from legged_lab.utils.ball_velocity_visualizer import BallVelocityVisualizer
+
+        ball_arrows = BallVelocityVisualizer(env.cfg.ball.radius_m, args_cli.ball_arrow_scale)
+
     if not args_cli.headless and not is_soccer:
         from legged_lab.utils.keyboard import Keyboard
 
@@ -124,15 +144,19 @@ def play():
 
         with torch.inference_mode():
             if is_soccer and args_cli.ball_velocity is not None:
-                env.command[:, :2] = torch.tensor(args_cli.ball_velocity, device=env.device)
-                env.command_remaining[:] = 1e9
-                # Refresh commands in the last observation without advancing history.
-                start = 6 + 3 * env.num_actions
-                env.actor_history[:, -1, start : start + 3] = env.command
-                env.actor_obs = env.actor_history.flatten(1)
-                obs, _ = env.get_observations()
+                obs = _override_soccer_ball_command(env, args_cli.ball_velocity)
             actions = policy(obs)
-            obs, _, _, _ = env.step(actions)
+            if is_soccer:
+                # Draw after physics/reset and before rendering: arrows match the displayed ball.
+                obs, _, _, _ = env.step(actions, render=False)
+                if args_cli.ball_velocity is not None:
+                    obs = _override_soccer_ball_command(env, args_cli.ball_velocity)
+                if ball_arrows is not None:
+                    ball_arrows.update(env.ball.data.root_pos_w, env.command, env.ball.data.root_lin_vel_w)
+                if not args_cli.headless:
+                    env.sim.render()
+            else:
+                obs, _, _, _ = env.step(actions)
 
 
 if __name__ == "__main__":

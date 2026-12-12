@@ -104,6 +104,16 @@ python legged_lab/scripts/train.py --task t2_soccer_dribble --dribble_stage full
 python legged_lab/scripts/play.py --task t2_soccer_dribble --dribble_stage touch --num_envs 1 --load_run "替换为实际运行目录"
 ```
 
+有界面播放时默认在球底附近显示两组速度箭头：**绿色为指令速度，蓝色为球的实际水平速度**。
+两者都使用世界坐标系的 XY 分量，长度共用标尺：默认 1 m/s 对应 0.5 m，最大长度 1.5 m；
+低于 0.03 m/s 时隐藏对应箭头。绿色较粗，蓝色较细并略高，便于比较同方向时的长度。
+实际速度取仿真球心线速度，不含自转或竖直分量，也不使用带噪声的策略观测。
+
+箭头跟随球底高度，尾部略移到球外侧，避免被球体遮挡；支持多环境、reset 和命令重采样。
+箭头只用于播放显示，没有碰撞或质量；无界面运行时不创建，不改变训练奖励或观测。
+使用 `--ball_arrow_scale 1.0` 可以放大箭头，用 `--hide_ball_velocity_arrows` 关闭。
+若希望比较固定的世界系 +X 方向球速，可在上述 play 命令末尾追加 `--ball_velocity 0.5 0`。
+
 旧 T2 dribble checkpoint 按 `full` 阶段处理，旧日志需另加 `--experiment_name t2_soccer_dribble`；
 新 checkpoint 存有机器人和阶段标识，直接恢复时阶段不匹配会明确报错，跨阶段用 `--init_from`。
 

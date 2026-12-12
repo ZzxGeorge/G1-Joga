@@ -650,7 +650,7 @@ class SoccerBaseEnv(VecEnv, ABC):
     def get_observations(self):
         return self.actor_obs, self.extras
 
-    def step(self, actions):
+    def step(self, actions, render=True):
         self.extras = {"log": {}}
         self.previous_action[:] = self.action
         self.action[:] = actions.to(self.device).clamp(-self.cfg.robot.action_clip, self.cfg.robot.action_clip)
@@ -709,6 +709,6 @@ class SoccerBaseEnv(VecEnv, ABC):
         self.reset(ids)
         self._update_observations(ids)
         self.training_steps += 1
-        if not self.headless:
+        if not self.headless and render:
             self.sim.render()
         return self.actor_obs, reward, done, self.extras
