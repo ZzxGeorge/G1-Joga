@@ -30,6 +30,7 @@ parser.add_argument(
 parser.add_argument("--roll_test", action="store_true", help="Measure free rolling on a plane in four T2 environments.")
 add_soccer_perception_args(parser)
 add_t2_dribble_args(parser)
+parser.add_argument("--amp_motion_dir", default=None, help="T2 expert TXT directory for the AMP forward check.")
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
 launcher = AppLauncher(args)
@@ -69,7 +70,9 @@ def measure_ball_roll(env):
 
 def main():
     cfg, _ = task_registry.get_cfgs(args.task)
-    update_t2_dribble_cfg(cfg, args)
+    update_t2_dribble_cfg(cfg, args, training=True)
+    if args.dribble_amp != "off" and (args.roll_test or args.steps < 2):
+        raise ValueError("AMP smoke requires at least two steps and no --roll_test.")
     update_soccer_perception_cfg(cfg, args)
     if args.roll_test and (args.task != "t2_soccer_dribble" or args.default_pose):
         raise ValueError("--roll_test requires t2_soccer_dribble without --default_pose")
@@ -89,6 +92,13 @@ def main():
         ids = torch.arange(env.num_envs, device=env.device)
         env.reset(ids)
         env._update_observations(ids)
+        amp = None
+        if args.dribble_amp != "off":
+            from rsl_rl.algorithms.soccer_amp import SoccerAMP
+
+            # 只检查特征与前向奖励；不更新随机初始化的判别器或策略。
+            amp = SoccerAMP(cfg.locomotion_amp, cfg.curriculum.stage, env.step_dt, env.num_envs, args.steps, env.device)
+            env.enable_locomotion_amp(cfg.locomotion_amp)
         obs, extras = env.get_observations()
         expected_actions = len(cfg.robot.control_joint_names)
         expected_actor = cfg.robot.history_length * (14 + 3 * expected_actions)
@@ -119,6 +129,11 @@ def main():
             if not args.default_pose:
                 actions.normal_(std=0.05)
             obs, reward, done, extras = env.step(actions)
+            if amp is not None:
+                packet = extras["locomotion_amp"]
+                assert packet[0].shape == (env.num_envs, 64) and torch.isfinite(packet[0]).all()
+                combined = amp.reward(reward, done, packet)
+                assert torch.isfinite(combined).all() and (combined <= reward).all()
             resets += int(done.sum().item())
             assert torch.isfinite(obs).all()
             assert torch.isfinite(extras["observations"]["critic"]).all()
@@ -152,6 +167,9 @@ def main():
                     f" ground_force(L/R)={forces.tolist()}N resets(all_envs)={resets}",
                     flush=True,
                 )
+        if amp is not None:
+            assert torch.stack(amp.stats)[:, 3].sum() > 0, "No same-episode AMP frame pairs."
+            print(f"[AMP] forward only, mode={args.dribble_amp}, valid_negative_rate={amp.valid.float().mean():.3f}")
         if args.steps >= 100:
             assert ground_contact_frames > 0, "No terrain-filtered foot contacts observed; inspect collision filters."
         print(

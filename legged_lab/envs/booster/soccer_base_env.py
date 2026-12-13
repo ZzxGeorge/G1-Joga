@@ -46,6 +46,7 @@ class SoccerBaseEnv(VecEnv, ABC):
     _locomotion_only = False
     _compute_momentum = True
     _fixed_inertia = False
+    _amp_enabled = False
 
     def __init__(self, cfg, headless=True):
         if cfg.perception_mode not in ("dr", "ideal", "pam"):
@@ -392,6 +393,42 @@ class SoccerBaseEnv(VecEnv, ABC):
             self._ball_delay_initialized[env_ids] = True
         else:
             self.ball_delay_steps[env_ids] = 0
+
+    def enable_locomotion_amp(self, cfg):
+        """供训练和冒烟检查使用。按名称映射专家关节，独立于 PhysX 的内部排列。"""
+        names = [
+            name
+            for name in self.cfg.robot.control_joint_names
+            if name not in self.cfg.robot.neck_joint_names and "wrist" not in name
+        ]
+        if len(names) != 23:
+            raise ValueError("Expected 23 T2 expert joints after excluding head and wrists.")
+        self._amp_joints = torch.tensor(self._ordered_joint_ids(names), device=self.device)
+        elbows, actual = self.robot.find_bodies(list(cfg.elbow_names), preserve_order=True)
+        if list(actual) != list(cfg.elbow_names):
+            raise ValueError("T2 AMP elbow link names do not match the articulation.")
+        self._amp_elbows = torch.tensor(elbows, device=self.device)
+        self._amp_offsets = torch.tensor(cfg.hand_offsets, device=self.device).expand(self.num_envs, -1, -1)
+        self._amp_enabled = True
+
+    def _amp_frame(self, feet):
+        """对应专家每行的 [7:71]，依次为关节角、脚和手、根速度、关节速度。"""
+        data = self.robot.data
+        offsets = quat_apply(data.body_quat_w[:, self._amp_elbows].reshape(-1, 4), self._amp_offsets.reshape(-1, 3))
+        hands = data.body_pos_w[:, self._amp_elbows] + offsets.reshape(self.num_envs, 2, 3)
+        delta = torch.cat((feet, hands), dim=1) - data.root_pos_w[:, None]
+        root = data.root_quat_w[:, None].expand(-1, 4, -1)
+        local = quat_apply_inverse(root.reshape(-1, 4), delta.reshape(-1, 3)).reshape(self.num_envs, 12)
+        return torch.cat(
+            (
+                data.joint_pos[:, self._amp_joints],
+                local,
+                data.root_lin_vel_b,
+                data.root_ang_vel_b,
+                data.joint_vel[:, self._amp_joints],
+            ),
+            dim=-1,
+        )
 
     def _ground_forces(self):
         return torch.stack([sensor.data.force_matrix_w[:, 0].sum(-2) for sensor in self.ground_sensors], 1)
@@ -777,6 +814,13 @@ class SoccerBaseEnv(VecEnv, ABC):
         # Blind penalties reflect the observation available when selecting this action.
         self._apply_task_curriculum()
         reward = self.reward_manager.compute(self.step_dt)
+        if self._amp_enabled:
+            # 必须在自动 reset 之前取得终止帧。walk 不需要为 AMP 打开球几何计算。
+            self.extras["locomotion_amp"] = (
+                self._amp_frame(s["foot_pos_w"]),
+                s.get("ball_distance"),
+                s.get("foot_ball_touch"),
+            )
         if not self._locomotion_only:
             self.previous_ball_speed[:] = self.ball.data.root_lin_vel_w[:, :2].norm(dim=-1)
             self.previous_ball_contact[:] = s["foot_ball_touch"]

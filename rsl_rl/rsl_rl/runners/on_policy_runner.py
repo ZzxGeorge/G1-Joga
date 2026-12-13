@@ -34,6 +34,8 @@ from rsl_rl.utils import store_code_state
 class OnPolicyRunner:
     """On-policy runner for training and evaluation."""
 
+    locomotion_amp = None
+
     def __init__(self, env: VecEnv, train_cfg: dict, log_dir: str | None = None, device="cpu"):
         self.cfg = train_cfg
         self.alg_cfg = train_cfg["algorithm"]
@@ -232,6 +234,8 @@ class OnPolicyRunner:
                         privileged_obs = obs
 
                     # process the step
+                    if self.locomotion_amp is not None:
+                        rewards = self.locomotion_amp.reward(rewards, dones, infos["locomotion_amp"])
                     self.alg.process_env_step(rewards, dones, infos)
 
                     # Extract intrinsic rewards (only for logging)
@@ -276,6 +280,8 @@ class OnPolicyRunner:
 
             # update policy
             loss_dict = self.alg.update()
+            if self.locomotion_amp is not None:
+                self.amp_metrics = self.locomotion_amp.update()
 
             stop = time.time()
             learn_time = stop - start

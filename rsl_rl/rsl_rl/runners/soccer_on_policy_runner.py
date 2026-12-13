@@ -4,6 +4,8 @@ from .on_policy_runner import OnPolicyRunner
 
 
 class SoccerOnPolicyRunner(OnPolicyRunner):
+    locomotion_amp = None
+
     def __init__(self, env, train_cfg, **kwargs):
         if train_cfg["num_steps_per_env"] != env.cfg.curriculum_steps_per_iteration:
             raise ValueError("PPO rollout length and Joga curriculum clock must agree.")
@@ -15,6 +17,22 @@ class SoccerOnPolicyRunner(OnPolicyRunner):
                 # moments as the command range expands within the stage.
                 normalizer.until = None
                 normalizer.std_floor = env.normalization_floor(normalizer._std)
+        cfg = getattr(env.cfg, "locomotion_amp", None)
+        if cfg is not None and cfg.mode != "off":
+            from rsl_rl.algorithms.soccer_amp import SoccerAMP
+
+            if env.num_envs * self.num_steps_per_env < cfg.min_samples:
+                print("[AMP] Warning: rollout smaller than min_samples. Discriminator updates will always be skipped.")
+            self.locomotion_amp = SoccerAMP(
+                cfg,
+                env.cfg.curriculum.stage,
+                env.step_dt,
+                env.num_envs,
+                self.num_steps_per_env,
+                self.device,
+                self.is_distributed,
+            )
+            env.enable_locomotion_amp(cfg)
 
     def _adapt_stage_statistics(self):
         if not getattr(self, "normalize_initial_observations", False):
@@ -27,6 +45,9 @@ class SoccerOnPolicyRunner(OnPolicyRunner):
 
     def log(self, locs, width=80, pad=35):
         super().log(locs, width, pad)
+        if self.locomotion_amp is not None:
+            for name, value in self.amp_metrics.items():
+                self.writer.add_scalar(name, float(value), locs["it"])
         if not self.normalize_initial_observations:
             return
         std = self.alg.policy.action_std.detach()
@@ -51,13 +72,15 @@ class SoccerOnPolicyRunner(OnPolicyRunner):
         if infos["joga_dribble_stage"] is not None:
             infos["joga_dribble_version"] = 2
         infos["joga_pam"] = self.env.pam.metadata if self.env.pam is not None else None
+        if self.locomotion_amp is not None:
+            infos["joga_locomotion_amp"] = self.locomotion_amp.state_dict()
         super().save(path, infos)
 
     def load(self, path, load_optimizer=True):
         return self._load_soccer_checkpoint(path, load_optimizer, new_stage=False)
 
     def initialize_from(self, path):
-        """Warm start a NEW stage: policy/critic/normalizers only; fresh optimizer and clock."""
+        """Transfer policy, normalizers and compatible AMP weights with fresh optimizers and clock."""
         return self._load_soccer_checkpoint(path, load_optimizer=False, new_stage=True)
 
     def _load_soccer_checkpoint(self, path, load_optimizer, new_stage):
@@ -84,6 +107,17 @@ class SoccerOnPolicyRunner(OnPolicyRunner):
                 f"Checkpoint stage={saved_stage}, selected stage={stage}. "
                 "Select the matching --dribble_stage, or use --init_from for a new stage."
             )
+        amp_state = metadata.get("joga_locomotion_amp")
+        saved_mode = amp_state["mode"] if amp_state is not None else "off"
+        mode = self.locomotion_amp.cfg.mode if self.locomotion_amp is not None else "off"
+        if load_optimizer and saved_mode != mode:
+            raise ValueError(
+                f"Checkpoint AMP={saved_mode}, selected AMP={mode}. Match --dribble_amp or use --init_from."
+            )
+        if self.locomotion_amp is not None and amp_state is not None:
+            self.locomotion_amp.load_state_dict(amp_state, resume=load_optimizer)
+        elif new_stage and saved_mode != mode:
+            print(f"[AMP] Stage transfer {saved_mode} -> {mode}: no discriminator state transferred.")
         infos = super().load(path, load_optimizer)
         if new_stage:
             self._adapt_stage_statistics()

@@ -28,6 +28,12 @@ def add_soccer_perception_args(parser):
 
 def add_t2_dribble_args(parser):
     parser.add_argument(
+        "--dribble_amp",
+        choices=("off", "fixed", "masked"),
+        default="off",
+        help="T2 locomotion prior. For playback only selects the experiment directory.",
+    )
+    parser.add_argument(
         "--dribble_stage",
         choices=("walk", "chase", "carry", "turn", "full", "touch", "straight", "legacy_full"),
         default=None,
@@ -35,16 +41,28 @@ def add_t2_dribble_args(parser):
     )
 
 
-def update_t2_dribble_cfg(env_cfg, args, agent_cfg=None):
+def update_t2_dribble_cfg(env_cfg, args, agent_cfg=None, *, training=False):
     stage = getattr(args, "dribble_stage", None)
+    mode = getattr(args, "dribble_amp", "off")
+    motion_dir = getattr(args, "amp_motion_dir", None)
+    if motion_dir and mode == "off":
+        raise ValueError("--amp_motion_dir requires --dribble_amp fixed or masked.")
     if not hasattr(env_cfg, "apply_training_stage"):
-        if stage is not None:
-            raise ValueError("--dribble_stage is only supported by t2_soccer_dribble.")
+        if stage is not None or mode != "off":
+            raise ValueError("--dribble_stage and --dribble_amp are only supported by t2_soccer_dribble.")
         return
     env_cfg.apply_training_stage(stage)
+    if mode != "off" and env_cfg.curriculum.stage not in ("walk", "chase", "carry", "turn", "full"):
+        raise ValueError("Locomotion AMP requires walk, chase, carry, turn or full.")
+    if training:
+        env_cfg.locomotion_amp.mode = mode
+        if motion_dir:
+            env_cfg.locomotion_amp.motion_dir = motion_dir
     if agent_cfg is not None:
         # Different stage logs/checkpoints cannot accidentally select each other's latest run.
         agent_cfg.experiment_name = f"t2_soccer_dribble_{env_cfg.curriculum.stage}"
+        if mode != "off":
+            agent_cfg.experiment_name += f"_amp_{mode}"
 
 
 def update_soccer_perception_cfg(env_cfg, args):

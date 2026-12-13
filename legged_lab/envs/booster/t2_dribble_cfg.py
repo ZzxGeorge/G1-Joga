@@ -378,10 +378,40 @@ class T2DribbleCurriculumCfg:
 
 
 @configclass
+class T2LocomotionAmpCfg:
+    """仅训练使用。专家为 T2 的 23 关节走跑 TXT，策略始终控制 31 个关节。"""
+
+    mode: str = "off"  # off / fixed / masked
+    motion_dir: str = "legged_lab/envs/booster/datasets/motion_amp_expert_t2"
+    # 文件内按实测水平速率筛选连续帧。walk 先学走路，追球之后才加入跑步。
+    walk_patterns: tuple = ("*walk_forward*.txt", "stand*.txt")
+    soccer_patterns: tuple = ("*walk*.txt", "*run*.txt", "stand*.txt", "turn*.txt")
+    walk_speed_range: tuple = (0.15, 1.35)
+    soccer_speed_range: tuple = (0.15, 2.5)
+    idle_fraction: float = 0.05
+    # 专家手端是腕轴原点，按肘 yaw 链接坐标表示，不受策略的手腕关节影响。
+    elbow_names: tuple = ("left_elbow_yaw_link", "right_elbow_yaw_link")
+    hand_offsets: tuple = ((-0.00092228, 0.212, 0.0), (-0.00092228, -0.212, 0.0))
+    near_m: float = 0.6
+    far_m: float = 1.5
+    near_weight: float = 0.1
+    negative_threshold: float = 0.5
+    contact_exclusion_s: float = 0.2
+    style_per_s: float = 2.0  # 每秒最大风格偏差扣分，按 step_dt 积分一次
+    hidden_dims: tuple = (512, 256)
+    learning_rate: float = 0.0001
+    grad_penalty: float = 10.0
+    updates_per_rollout: int = 4
+    batch_size: int = 2048
+    min_samples: int = 256
+
+
+@configclass
 class T2DribbleEnvCfg(SoccerBaseEnvCfg):
     skill: str = "dribble"
     mask_ball_observations: bool = False
     resample_after_reward: bool = True
+    locomotion_amp: T2LocomotionAmpCfg = T2LocomotionAmpCfg()
     scene: SoccerSceneSettings = SoccerSceneSettings(
         num_envs=16384,
         max_episode_length_s=20.0,

@@ -1,5 +1,7 @@
 # T2 盘带训练与验收
 
+可选的 V1 走跑 AMP 与 V1.1 近球降权已接入。启用方式、数据要求、跨阶段继承和实验对照见 [T2_DRIBBLE_AMP.md](T2_DRIBBLE_AMP.md)。本文命令未指定 `--dribble_amp` 时沿用纯 PPO。
+
 唯一任务为 `t2_soccer_dribble`。默认阶段已改为 **walk**，使用足球的 31 维动作、Actor 321 / Critic 342、3 帧历史、50 Hz、普通 PPO。无需加载旧 23 维步态模型。四次跨阶段切换均由人决定。这里的五阶段课程、奖励和验收参考值是 T2 工程设计，云端效果待验证。实验历史见 [JOGA_PROGRESS.md](JOGA_PROGRESS.md)。
 
 ## 云端起步

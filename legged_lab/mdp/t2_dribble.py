@@ -176,6 +176,10 @@ class DribbleMotion:
         self._add("steps", s["valid_step"])
         self._add("stride", s["step_travel"])
         self._add("double_support", s["ground_contact"].all(-1))
+        self._add("flight", ~s["ground_contact"].any(-1))
+        self._add("vertical_sq", s["base_vel_w"][:, 2].square())
+        self._add("sync_landing", s["first_ground_contact"].all(-1))
+        self._add("landings", s["first_ground_contact"].any(-1))
         self._add("slip", (s["ground_contact"] * s["foot_vel_w"][:, :, :2].norm(dim=-1)).sum(-1))
         if env._locomotion_only:
             return
@@ -275,6 +279,8 @@ class DribbleMotion:
                 "Locomotion/robot_speed": a["robot_speed"][ids] / n,
                 "Locomotion/step_frequency": a["steps"][ids] / (n * self.dt),
                 "Locomotion/double_support_rate": a["double_support"][ids] / n,
+                "Locomotion/flight_rate": a["flight"][ids] / n,
+                "Locomotion/vertical_velocity_rms": (a["vertical_sq"][ids] / n).sqrt(),
                 "Locomotion/foot_slip": a["slip"][ids] / n,
             }
         )
@@ -287,6 +293,7 @@ class DribbleMotion:
                 log[key] = values
 
         conditional("Locomotion/standstill_rate", a["standstill"], a["moving"])
+        conditional("Locomotion/synchronous_landing_rate", a["sync_landing"], a["landings"])
         conditional("Locomotion/forward_speed", a["forward_speed"], a["moving"])
         conditional("Locomotion/stride_length", a["stride"], a["steps"])
         if self.walk:
