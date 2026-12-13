@@ -53,24 +53,30 @@ def advance_ground_air_time(air_time, ground_force, dt, threshold):
     air_time[:] = torch.where(grounded, 0.0, air_time + dt)
 
 
+def advance_step_events(s, b):
+    """步态奖励和足球奖励共用同一套落地、摆动峰值与动作历史。"""
+    b.swing_peak[:] = torch.maximum(b.swing_peak, s["foot_height"].clamp_min(0))
+    s["first_ground_contact"] = s["ground_contact"] & ~b.previous_ground
+    s["swing_peak"] = b.swing_peak.clone()
+    s.update(command=b.command, action=b.action, previous_action=b.previous_action)
+
+
 def advance_soccer_events(s, buffers, robot_cfg, stage, dt, loft_penalty):
     """Advance per-episode touch/trap/swing state exactly once per control step."""
     b = buffers
     new_touch = s["foot_ball_touch"] & ~b.previous_ball_contact
     s["first_ball_touch"] = new_touch & (b.touch_count == 0)
     b.touch_count += new_touch.long()
-    b.strike_age[b.has_struck] += dt
-    b.strike_age[new_touch & ~b.has_struck] = 0
+    # 保持固定形状，避免每个策略步在 GPU 上压缩布尔索引再写回。
+    b.strike_age[:] = torch.where(b.has_struck, b.strike_age + dt, b.strike_age)
+    b.strike_age.masked_fill_(new_touch & ~b.has_struck, 0)
     b.has_struck |= new_touch
     b.side_touch_latched |= s["foot_ball_touch"] & (s["side_alignment"] >= stage.get("side_threshold", 0.0))
     trap = b.side_touch_latched & s["in_trap_zone"] & (s["ball_vel_w"].norm(dim=-1) < 0.5)
     b.settle_time[:] = torch.where(trap, b.settle_time + dt, 0)
-    b.swing_peak[:] = torch.maximum(b.swing_peak, s["foot_height"].clamp_min(0))
-    s["first_ground_contact"] = s["ground_contact"] & ~b.previous_ground
-    s["swing_peak"] = b.swing_peak.clone()
+    advance_step_events(s, b)
     s.update(
         {
-            "command": b.command,
             "has_struck": b.has_struck,
             "strike_window": b.has_struck & (b.strike_age < robot_cfg.strike_window_s),
             "touch_count": b.touch_count,
@@ -79,8 +85,6 @@ def advance_soccer_events(s, buffers, robot_cfg, stage, dt, loft_penalty):
             "settle_target": stage.get("settle_s", 1.0),
             "previous_ball_speed": b.previous_ball_speed,
             "blind_steps": b.blind_steps,
-            "action": b.action,
-            "previous_action": b.previous_action,
             "loft_penalty": loft_penalty,
         }
     )

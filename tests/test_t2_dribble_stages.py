@@ -211,7 +211,10 @@ class DribbleExplorationTest(unittest.TestCase):
         env.motion = SimpleNamespace(reset=lambda ids: None, log=lambda *args: None)
         env.max_episode_length_s = 8
         env.extras = {"log": {}}
-        env._geometry = lambda: {"nearest_foot_distance": torch.tensor([0.9, 0.8])}
+        env._locomotion_only = False
+        env.foot_ids = [0, 1]
+        env.robot = SimpleNamespace(data=SimpleNamespace(body_pos_w=torch.zeros(2, 2, 3)))
+        env.ball = SimpleNamespace(data=SimpleNamespace(root_pos_w=torch.tensor([[0.9, 0.0, 0.0], [0.8, 0.0, 0.0]])))
         env._camera_ball = lambda: (None, torch.ones(2, dtype=torch.bool))
         env.reset(torch.tensor([0]))
         self.assertEqual(env.extras["log"]["Dribble/first_touch_rate"], 1)

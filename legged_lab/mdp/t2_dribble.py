@@ -17,8 +17,10 @@ def advance_dribble_exploration(state, buffers, cfg, dt):
         & s["dribble_safe_height"]
         & ~s["dribble_failed"]
     )
-    ground_ball = s["dribble_ground_ball"]
     s["dribble_safe"] = safe
+    if getattr(b, "_locomotion_only", False):
+        return
+    ground_ball = s["dribble_ground_ball"]
     # Budget is bounded by the initial distance. Retreating/reapproaching earns nothing.
     distance = s["nearest_foot_distance"]
     progress = (b.dribble_best_distance - distance).clamp_min(0)
@@ -26,7 +28,7 @@ def advance_dribble_exploration(state, buffers, cfg, dt):
     b.dribble_best_distance[:] = torch.minimum(b.dribble_best_distance, distance)
     new_contact = s["foot_ball_touch"] & ~b.previous_ball_contact
     start = new_contact & safe & ground_ball & ~b.dribble_touch_confirmed & ~b.dribble_touch_pending
-    b.dribble_touch_time_s[start] = b.dribble_elapsed_s[start]
+    b.dribble_touch_time_s[:] = torch.where(start, b.dribble_elapsed_s, b.dribble_touch_time_s)
     b.dribble_touch_pending[:] = (b.dribble_touch_pending | start) & safe & ground_ball
     b.dribble_touch_age_s[:] = torch.where(b.dribble_touch_pending & ~start, b.dribble_touch_age_s + dt, 0.0)
     confirmed = b.dribble_touch_pending & (b.dribble_touch_age_s >= cfg.touch_confirmation_s - 1e-6)
@@ -62,11 +64,14 @@ def sample_dribble_ball(stage, cfg, xy, velocity, draw, uniform):
     return xy, velocity
 
 
-def motion_targets(s, cfg):
+def motion_targets(s, cfg, locomotion_only=False):
     """世界系水平运动目标，仅用于仿真奖励和诊断，不给 Actor 增加真值。"""
     command = s["command"][:, :2]
     speed = command.norm(dim=-1)
     direction = command / speed[:, None].clamp_min(1e-6)
+    s.update(command_speed=speed, direction=direction, moving=speed > 0.05)
+    if locomotion_only:
+        return
     delta = s["ball_pos_w"][:, :2] - s["base_pos_w"][:, :2]
     distance = delta.norm(dim=-1)
     to_ball = delta / distance[:, None].clamp_min(1e-6)
@@ -86,9 +91,6 @@ def motion_targets(s, cfg):
     dx = (cfg.control_x_m[0] - x).clamp_min(0) + (x - cfg.control_x_m[1] - extra).clamp_min(0)
     dy = (y.abs() - cfg.control_y_m).clamp_min(0)
     s.update(
-        command_speed=speed,
-        direction=direction,
-        moving=speed > 0.05,
         ball_distance=distance,
         to_ball=to_ball,
         chase_target=target,
@@ -102,12 +104,16 @@ def motion_targets(s, cfg):
 class DribbleMotion:
     """每个环境单独维护滤波、独立触球确认与整回合统计。每个策略步只更新一次。"""
 
-    def __init__(self, zeros, cfg, dt):
+    def __init__(self, zeros, cfg, dt, locomotion_only=False):
         self.cfg, self.dt = cfg, dt
         self.alpha = 1 - math.exp(-dt / cfg.velocity_smoothing_s)
         self.walk = cfg.stage == "walk"
         self.buffers = {}
         self.sums = {}
+        self.zeros = zeros
+        self.edges = (0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.5)
+        if locomotion_only:
+            return
         for key in (
             "robot_velocity",
             "ball_velocity",
@@ -132,8 +138,6 @@ class DribbleMotion:
             "post_distance",
         ):
             self.buffers[key] = zeros()
-        self.zeros = zeros
-        self.edges = (0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.5)
 
     def reset(self, ids):
         for buf in self.buffers.values():
@@ -147,14 +151,10 @@ class DribbleMotion:
         self.sums[name] += x
 
     def advance(self, s, env):
-        cfg, b = self.cfg, self.buffers
-        motion_targets(s, cfg)
-        robot, ball = s["base_vel_w"][:, :2], s["ball_vel_w"][:, :2]
-        b["robot_velocity"].lerp_(robot, self.alpha)
-        b["ball_velocity"].lerp_(ball, self.alpha)
+        cfg = self.cfg
+        motion_targets(s, cfg, env._locomotion_only)
+        robot = s["base_vel_w"][:, :2]
         direction = s["direction"]
-        along = (b["robot_velocity"] * direction).sum(-1)
-        ball_along = (b["ball_velocity"] * direction).sum(-1)
         speed = s["command_speed"]
         active = s["moving"]
         safe = s["dribble_safe"]
@@ -163,25 +163,34 @@ class DribbleMotion:
         s["heading_alignment"] = (heading * direction).sum(-1).clamp_min(0) * active
         s["robot_velocity_tracking"] = torch.exp(-((robot - s["command"][:, :2]) / cfg.velocity_sigma).square().sum(-1))
         s["robot_forward"] = torch.minimum(forward.clamp_min(0), speed) / speed.clamp_min(0.3) * active
-        s["standstill"] = active & (robot.norm(dim=-1) < 0.08)
-        s["chase_velocity"] = torch.exp(-((robot - s["chase_target"]) / cfg.velocity_sigma).square().sum(-1))
-        s["controlled_velocity"] = s["control_gate"] * torch.exp(
-            -((ball - s["command"][:, :2]) / cfg.ball_velocity_sigma).square().sum(-1)
-        )
-        shared = torch.minimum(along, ball_along).clamp_min(0) * active * safe * s["dribble_ground_ball"]
-        s["joint_progress"] = s["control_gate"] * torch.minimum(shared, speed) / speed.clamp_min(0.3)
+        robot_speed = robot.norm(dim=-1)
+        s["standstill"] = active & (robot_speed < 0.08)
         step_dir = s["to_ball"] if cfg.stage == "chase" else direction
         env.gait.advance(s, step_dir, safe & active, cfg, self.dt)
-        self._add("frames", torch.ones_like(speed))
+        self._add("frames", 1)
         self._add("moving", active)
         self._add("standstill", s["standstill"])
-        self._add("robot_speed", robot.norm(dim=-1))
+        self._add("robot_speed", robot_speed)
         self._add("forward_speed", forward * active)
         self._add("tracking_error", (robot - s["command"][:, :2]).norm(dim=-1))
         self._add("steps", s["valid_step"])
         self._add("stride", s["step_travel"])
         self._add("double_support", s["ground_contact"].all(-1))
         self._add("slip", (s["ground_contact"] * s["foot_vel_w"][:, :, :2].norm(dim=-1)).sum(-1))
+        if env._locomotion_only:
+            return
+        b = self.buffers
+        ball = s["ball_vel_w"][:, :2]
+        b["robot_velocity"].lerp_(robot, self.alpha)
+        b["ball_velocity"].lerp_(ball, self.alpha)
+        along = (b["robot_velocity"] * direction).sum(-1)
+        ball_along = (b["ball_velocity"] * direction).sum(-1)
+        s["chase_velocity"] = torch.exp(-((robot - s["chase_target"]) / cfg.velocity_sigma).square().sum(-1))
+        s["controlled_velocity"] = s["control_gate"] * torch.exp(
+            -((ball - s["command"][:, :2]) / cfg.ball_velocity_sigma).square().sum(-1)
+        )
+        shared = torch.minimum(along, ball_along).clamp_min(0) * active * safe * s["dribble_ground_ball"]
+        s["joint_progress"] = s["control_gate"] * torch.minimum(shared, speed) / speed.clamp_min(0.3)
         if self.walk:
             s["repeat_touch"] = torch.zeros_like(active)
             return

@@ -16,6 +16,44 @@ from legged_lab.utils.curriculum import stage_value
 
 
 class T2DribbleEnv(SoccerBaseEnv):
+    # T2 启动之后只改变接触材质、位姿和速度，不再写入机器人质量或惯量。
+    _fixed_inertia = True
+
+    def _can_skip_ball_state(self):
+        """只有纯步态奖励才跳过足球事件。添加未知奖励项时自动保留完整计算。"""
+        if (
+            self.cfg.curriculum.stage != "walk"
+            or not self.cfg.mask_ball_observations
+            or self.stage_cfg.lost_distance_m is not None
+        ):
+            return False
+        motion_terms = {
+            "robot_velocity_tracking",
+            "robot_forward",
+            "heading_alignment",
+            "standstill",
+            "valid_step",
+            "alternating_steps",
+            "fall",
+            "upright",
+            "pose",
+            "joint_position_limits",
+            "self_collisions",
+            "feet_too_close",
+            "foot_slip",
+            "soft_landing",
+            "action_rate",
+            "torso_angular_velocity",
+            "angular_momentum",
+            "foot_clearance",
+            "foot_swing_height",
+        }
+        return all(
+            name in motion_terms or getattr(term, "weight", None) == 0
+            for name, term in vars(self.cfg.reward).items()
+            if term is not None
+        )
+
     @property
     def stage_cfg(self):
         return getattr(self.cfg.curriculum, self.cfg.curriculum.stage)
@@ -52,6 +90,9 @@ class T2DribbleEnv(SoccerBaseEnv):
 
     def _allocate_buffers(self):
         super()._allocate_buffers()
+        self._locomotion_only = self._can_skip_ball_state()
+        self._compute_momentum = self.cfg.reward.angular_momentum.weight != 0
+        self._masked_ball = self._zeros(3)
         self.dribble_best_distance = self._zeros()
         self.dribble_elapsed_s = self._zeros()
         self.dribble_touch_age_s = self._zeros()
@@ -61,7 +102,7 @@ class T2DribbleEnv(SoccerBaseEnv):
         self.dribble_failed = self._zeros(dtype=torch.bool)
         self.dribble_initial_in_fov = self._zeros(dtype=torch.bool)
         self.gait = SoccerStepTracker(self._zeros)
-        self.motion = DribbleMotion(self._zeros, self.cfg.curriculum, self.step_dt)
+        self.motion = DribbleMotion(self._zeros, self.cfg.curriculum, self.step_dt, self._locomotion_only)
 
     def reset(self, env_ids):
         if len(env_ids) == 0:
@@ -102,8 +143,12 @@ class T2DribbleEnv(SoccerBaseEnv):
             "dribble_failed",
         ):
             getattr(self, name)[env_ids] = 0
-        self.dribble_best_distance[env_ids] = self._geometry()["nearest_foot_distance"][env_ids]
-        self.dribble_initial_in_fov[env_ids] = self._camera_ball()[1][env_ids]
+        if not self._locomotion_only:
+            # 仅为重置行计算脚链接原点到球心的距离，不重复归约全场接触历史。
+            feet = self.robot.data.body_pos_w[env_ids[:, None], self.foot_ids]
+            offset = self.ball.data.root_pos_w[env_ids, None] - feet
+            self.dribble_best_distance[env_ids] = offset.norm(dim=-1).amin(dim=1)
+            self.dribble_initial_in_fov[env_ids] = self._camera_ball()[1][env_ids]
 
     def _update_events(self, state):
         super()._update_events(state)
@@ -114,9 +159,10 @@ class T2DribbleEnv(SoccerBaseEnv):
         state["dribble_safe_height"] = root_height > (
             self.cfg.robot.terminate_torso_height_m + self.cfg.curriculum.touch_root_height_margin_m
         )
-        state["dribble_ground_ball"] = self.ball.data.root_pos_w[:, 2] < (
-            self.scene.env_origins[:, 2] + self.cfg.ball.radius_m + self.cfg.ball.ground_tolerance_m
-        )
+        if not self._locomotion_only:
+            state["dribble_ground_ball"] = self.ball.data.root_pos_w[:, 2] < (
+                self.scene.env_origins[:, 2] + self.cfg.ball.radius_m + self.cfg.ball.ground_tolerance_m
+            )
         advance_dribble_exploration(state, self, self.cfg.curriculum, self.step_dt)
         self.motion.advance(state, self)
 
@@ -139,7 +185,7 @@ class T2DribbleEnv(SoccerBaseEnv):
             headings = (-math.radians(angle), math.radians(angle))
         speed = self._uniform(speeds, len(env_ids))
         standing = torch.rand(len(env_ids), device=self.device) < commands.standing_probability
-        speed[standing] = 0
+        speed.masked_fill_(standing, 0)
         yaw = euler_xyz_from_quat(self.robot.data.root_quat_w[env_ids])[2]
         direction = yaw + self._uniform(headings, len(env_ids))
         self._set_velocity_commands(env_ids, speed, direction, self._curriculum()["resampling_s"])
