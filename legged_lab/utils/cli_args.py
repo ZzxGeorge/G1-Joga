@@ -27,7 +27,12 @@ def add_soccer_perception_args(parser):
 
 
 def add_t2_dribble_args(parser):
-    parser.add_argument("--dribble_stage", choices=("touch", "straight", "full"), default=None)
+    parser.add_argument(
+        "--dribble_stage",
+        choices=("walk", "chase", "carry", "turn", "full", "touch", "straight", "legacy_full"),
+        default=None,
+        help="T2 dribble: walk (default) -> chase -> carry -> turn -> full. Last three choices are legacy stages.",
+    )
 
 
 def update_t2_dribble_cfg(env_cfg, args, agent_cfg=None):

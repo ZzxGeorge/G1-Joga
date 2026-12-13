@@ -12,9 +12,19 @@ import isaaclab.sim as sim_utils
 import torch
 from isaaclab.managers import RewardManager
 from isaaclab.scene import InteractiveScene
-from isaaclab.utils.math import euler_xyz_from_quat, quat_apply, quat_apply_inverse, quat_from_euler_xyz, quat_mul
+from isaaclab.utils.math import (
+    euler_xyz_from_quat,
+    quat_apply,
+    quat_apply_inverse,
+    quat_from_euler_xyz,
+    quat_mul,
+)
 
-from legged_lab.mdp.soccer import advance_ground_air_time, advance_soccer_events, delayed_ball_observation
+from legged_lab.mdp.soccer import (
+    advance_ground_air_time,
+    advance_soccer_events,
+    delayed_ball_observation,
+)
 from legged_lab.mdp.soccer_perception import (
     add_t2_ball_angle_noise,
     ball_detection_probability,
@@ -23,7 +33,10 @@ from legged_lab.mdp.soccer_perception import (
     sample_ball_delay_steps,
 )
 from legged_lab.perception.pam import FrozenPam, build_context
-from legged_lab.utils.env_utils.soccer_scene import SoccerSceneCfg, configure_soccer_contact_filters
+from legged_lab.utils.env_utils.soccer_scene import (
+    SoccerSceneCfg,
+    configure_soccer_contact_filters,
+)
 from rsl_rl.env import VecEnv
 
 
@@ -417,6 +430,10 @@ class SoccerBaseEnv(VecEnv, ABC):
         )  # [N, J] 各 joint 软限位的上下届
         q_delta = data.joint_pos - data.default_joint_pos  # [N, J] 当前关节角相对于默认关节角的偏移
         s = {
+            "base_pos_w": data.root_pos_w,
+            "base_vel_w": data.root_lin_vel_w,
+            "foot_pos_w": feet,
+            "ball_pos_w": self.ball.data.root_pos_w,
             "ball_pos_yaw": ball_yaw,  # 球在保留机器人朝向坐标系中的坐标
             "ball_pos_b": ball_b,  # 球在机器人坐标系中的坐标
             "ball_vel_w": self.ball.data.root_lin_vel_w,  # 球的线速度在世界系中的描述
@@ -505,6 +522,12 @@ class SoccerBaseEnv(VecEnv, ABC):
         spin_local = (inertia @ omega_local.unsqueeze(-1)).squeeze(-1)
         spin = quat_apply(data.body_com_quat_w.reshape(-1, 4), spin_local.reshape(-1, 3)).reshape_as(velocity)
         return (orbital + spin).sum(1)  # _angular_momentum 返回机器人绕整体质心的总角动量
+
+    def _fallen(self):
+        # 同一判据用于事件惩罚、回合统计和终止，接触不限于地面。
+        height = self.robot.data.root_pos_w[:, 2] - self.scene.env_origins[:, 2]
+        contact = self.contact.data.net_forces_w_history[:, :, self.termination_ids].norm(dim=-1)
+        return (height < self.cfg.robot.terminate_torso_height_m) | (contact.flatten(1).amax(-1) > 1)
 
     def _update_events(self, state):
         advance_soccer_events(
@@ -611,6 +634,9 @@ class SoccerBaseEnv(VecEnv, ABC):
         actor = clean.clone()
         actor[:, 6 : 6 + self.num_actions] += self.encoder_bias
         actor[:, -4:] = ball_obs
+        if getattr(self.cfg, "mask_ball_observations", False):
+            clean[:, -4:] = 0
+            actor[:, -4:] = 0
         if self.cfg.observation_noise:
             a = self.cfg.noise
             for start, end, scale in (
@@ -639,6 +665,8 @@ class SoccerBaseEnv(VecEnv, ABC):
             ),
             -1,
         )
+        if getattr(self.cfg, "mask_ball_observations", False):
+            privileged[:, -6:] = 0
         self.actor_obs = self.actor_history.flatten(1).clamp(
             -self.cfg.robot.observation_clip, self.cfg.robot.observation_clip
         )
@@ -655,7 +683,8 @@ class SoccerBaseEnv(VecEnv, ABC):
         self.previous_action[:] = self.action
         self.action[:] = actions.to(self.device).clamp(-self.cfg.robot.action_clip, self.cfg.robot.action_clip)
         self.command_remaining -= self.step_dt
-        self._sample_commands((self.command_remaining <= 0).nonzero().flatten())
+        if not getattr(self.cfg, "resample_after_reward", False):
+            self._sample_commands((self.command_remaining <= 0).nonzero().flatten())
         if self.cfg.domain_randomization:
             self.push_remaining -= self.step_dt
             ids = (self.push_remaining <= 0).nonzero().flatten()
@@ -681,6 +710,7 @@ class SoccerBaseEnv(VecEnv, ABC):
             )
         self.episode_length_buf += 1
         s = self._geometry()
+        s["fallen"] = self._fallen()
         self._update_events(s)
         # Blind penalties reflect the observation available when selecting this action.
         self._apply_task_curriculum()
@@ -691,15 +721,13 @@ class SoccerBaseEnv(VecEnv, ABC):
         self.previous_neck_vel[:] = s["neck_vel"]
         self.swing_peak[s["ground_contact"]] = 0
         time_out = self.episode_length_buf >= self.max_episode_length
-        fallen = (
-            self.robot.data.root_pos_w[:, 2] - self.scene.env_origins[:, 2]
-        ) < self.cfg.robot.terminate_torso_height_m
-        fallen |= (
-            self.contact.data.net_forces_w_history[:, :, self.termination_ids].norm(dim=-1).flatten(1).amax(-1) > 1
-        )
+        fallen = s["fallen"]
         lost = self._ball_is_lost(s)
         success = self._task_success(s)
         done = fallen | lost | time_out | success
+        # 先用策略选动作时看到的命令计分，然后为下帧观测采样。终止环境由 reset 采样。
+        if getattr(self.cfg, "resample_after_reward", False):
+            self._sample_commands(((self.command_remaining <= 0) & ~done).nonzero().flatten())
         ids = done.nonzero().flatten()
         self.extras["time_outs"] = time_out
         self.extras["log"]["Curriculum/iteration"] = float(self.iteration)

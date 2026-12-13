@@ -95,6 +95,19 @@ class T2DribbleRewardCfg:
     approach_progress = RewTerm(func=exploration.approach_progress, weight=6.0)
     first_valid_touch = RewTerm(func=exploration.first_valid_touch, weight=2.0)
     fall = RewTerm(func=exploration.fall, weight=-5.0)
+    # 下面的连续项按秒积分，落脚与再次触球按事件计分。旧课程默认关闭。
+    robot_velocity_tracking = RewTerm(func=exploration.robot_velocity_tracking, weight=0.0)
+    robot_forward = RewTerm(func=exploration.robot_forward, weight=0.0)
+    heading_alignment = RewTerm(func=exploration.heading_alignment, weight=0.0)
+    standstill = RewTerm(func=exploration.standstill, weight=0.0)
+    valid_step = RewTerm(func=exploration.valid_step, weight=0.0)
+    alternating_steps = RewTerm(func=exploration.alternating_steps, weight=0.0)
+    chase_velocity = RewTerm(func=exploration.chase_velocity, weight=0.0)
+    control_zone = RewTerm(func=exploration.control_zone, weight=0.0)
+    controlled_velocity = RewTerm(func=exploration.controlled_velocity, weight=0.0)
+    joint_progress = RewTerm(func=exploration.joint_progress, weight=0.0)
+    repeat_touch = RewTerm(func=exploration.repeat_touch, weight=0.0)
+    loose_ball = RewTerm(func=exploration.loose_ball, weight=0.0)
 
 
 @configclass
@@ -119,6 +132,13 @@ class T2DribbleStageCfg:
     domain_randomization: bool = True
     observation_noise: bool = True
     pushes: bool = True
+    lost_distance_m: float | None = 5.5
+    rolling_probability: float = 0.0
+    near_probability: float = 0.0
+    rolling_distance_m: tuple | None = None
+    rolling_speed_m_s: tuple = (0.2, 0.7)
+    # 阶段内只扩展命令范围，跨阶段仍需手动指定。每项为 (迭代, (速度上限, 半角度数))。
+    command_schedule: tuple = ()
     # RewardManager 乘 step_dt；三个探索项内部除 step_dt，下面分别表示分/m、分/次、分/次。
     reward_weights: dict = {"approach_progress": 0.0, "first_valid_touch": 0.0, "fall": -5.0}
 
@@ -126,7 +146,162 @@ class T2DribbleStageCfg:
 @configclass
 class T2DribbleCurriculumCfg:
     # 显式选择阶段，不根据迭代数强行晋级。用指标确认后启动下一阶段并 --init_from。
-    stage: str = "touch"
+    stage: str = "walk"
+    normalization_prior_samples: int = 1000000
+    command_std_floor: float = 0.35
+    ball_std_floor: float = 0.5
+    velocity_sigma: float = 0.4
+    ball_velocity_sigma: float = 0.45
+    chase_target_m: float = 0.45
+    chase_gain: float = 1.2
+    chase_speed_limit: float = 1.2
+    chase_min_speed: float = 0.35  # 追静止球时避免在接触前就因目标速度归零而停住
+    near_distance_m: tuple = (0.4, 0.7)
+    control_x_m: tuple = (0.35, 0.65)
+    control_y_m: float = 0.25
+    control_radius_m: float = 0.6
+    control_decay_m: float = 0.4
+    control_speed_gain: float = 0.12  # 快速命令下放宽前方控球空间
+    velocity_smoothing_s: float = 0.25
+    step_air_s: tuple = (0.09, 0.65)
+    min_step_m: float = 0.06
+    min_swing_height_m: float = 0.025
+    touch_release_s: float = 0.08
+    repeat_interval_s: float = 0.25
+    repeat_robot_m: float = 0.12
+    repeat_ball_m: float = 0.10
+    walk: T2DribbleStageCfg = T2DribbleStageCfg(
+        # 球放在身后，屏蔽球观测和丢球终止。command 此阶段代表机器人世界系速度。
+        ball_distance_m=(-3.0, -3.0),
+        lost_distance_m=None,
+        speed_m_s=(0.3, 0.8),
+        heading_rad=(-0.1745329252, 0.1745329252),
+        command_schedule=((0, (0.8, 10)), (1500, (1.2, 30))),
+        standing_probability=0.05,
+        resampling_s=(5.0, 8.0),
+        episode_s=12.0,
+        terrain_type="plane",
+        domain_randomization=False,
+        observation_noise=False,
+        pushes=False,
+        reward_weights={
+            "robot_velocity_tracking": 4.0,
+            "robot_forward": 1.5,
+            "heading_alignment": 0.5,
+            "standstill": -1.0,
+            "valid_step": 0.10,
+            "alternating_steps": 0.06,
+            "upright": 0.8,
+            "pose": 0.2,
+            "foot_slip": -0.15,
+            "action_rate": -0.02,
+            "foot_clearance": 0.0,
+            "foot_swing_height": 0.0,
+            "angular_momentum": 0.0,
+            "face_ball": 0.0,
+            "ball_velocity_along_command": 0.0,
+        },
+    )
+    chase: T2DribbleStageCfg = T2DribbleStageCfg(
+        ball_distance_m=(0.8, 2.0),
+        ball_lateral_m=(-0.20, 0.20),
+        lost_distance_m=4.0,
+        rolling_probability=0.40,
+        rolling_distance_m=(0.7, 1.5),
+        near_probability=0.25,
+        speed_m_s=(0.4, 0.8),
+        heading_rad=(-0.1745329252, 0.1745329252),
+        standing_probability=0.0,
+        resampling_s=(8.0, 12.0),
+        episode_s=12.0,
+        terrain_type="plane",
+        domain_randomization=False,
+        observation_noise=False,
+        pushes=False,
+        reward_weights={
+            "chase_velocity": 3.0,
+            "control_zone": 1.0,
+            "approach_progress": 2.0,
+            "first_valid_touch": 1.0,
+            "face_ball": 0.5,
+            "ball_velocity_along_command": 0.0,
+            "valid_step": 0.08,
+            "alternating_steps": 0.05,
+            "upright": 0.7,
+            "pose": 0.2,
+            "foot_clearance": 0.0,
+            "foot_swing_height": 0.0,
+            "angular_momentum": 0.0,
+            "action_rate": -0.02,
+            "foot_slip": -0.15,
+        },
+    )
+    carry: T2DribbleStageCfg = T2DribbleStageCfg(
+        ball_distance_m=(0.4, 0.85),
+        ball_lateral_m=(-0.1, 0.1),
+        lost_distance_m=2.5,
+        rolling_probability=0.30,
+        speed_m_s=(0.4, 0.9),
+        heading_rad=(-0.1745329252, 0.1745329252),
+        standing_probability=0.0,
+        resampling_s=(8.0, 12.0),
+        episode_s=15.0,
+        terrain_type="plane",
+        domain_randomization=False,
+        observation_noise=True,
+        pushes=False,
+        reward_weights={
+            "controlled_velocity": 3.0,
+            "joint_progress": 3.0,
+            "chase_velocity": 1.5,
+            "control_zone": 1.0,
+            "ball_velocity_along_command": 1.0,
+            "repeat_touch": 0.5,
+            "first_valid_touch": 0.3,
+            "face_ball": 0.3,
+            "loose_ball": -0.6,
+            "valid_step": 0.04,
+            "alternating_steps": 0.03,
+            "upright": 0.5,
+            "pose": 0.2,
+            "foot_clearance": -0.3,
+            "foot_swing_height": -0.05,
+            "angular_momentum": -0.003,
+            "action_rate": -0.025,
+            "foot_slip": -0.15,
+        },
+    )
+    turn: T2DribbleStageCfg = T2DribbleStageCfg(
+        ball_distance_m=(0.4, 0.9),
+        ball_lateral_m=(-0.15, 0.15),
+        lost_distance_m=3.0,
+        rolling_probability=0.2,
+        speed_m_s=(0.3, 1.2),
+        heading_rad=(-0.5235987756, 0.5235987756),
+        command_schedule=((0, (1.2, 30)), (1500, (1.2, 60)), (3000, (1.2, 90))),
+        standing_probability=0.05,
+        resampling_s=(5.0, 8.0),
+        episode_s=18.0,
+        terrain_type="plane",
+        pushes=False,
+        reward_weights={
+            "controlled_velocity": 3.0,
+            "joint_progress": 3.0,
+            "chase_velocity": 0.8,
+            "control_zone": 1.0,
+            "ball_velocity_along_command": 1.0,
+            "repeat_touch": 0.3,
+            "face_ball": 0.4,
+            "loose_ball": -0.6,
+            "upright": 0.6,
+            "pose": 0.3,
+            "foot_clearance": -0.6,
+            "foot_swing_height": -0.1,
+            "angular_momentum": -0.006,
+            "action_rate": -0.04,
+            "foot_slip": -0.15,
+        },
+    )
     touch: T2DribbleStageCfg = T2DribbleStageCfg(
         ball_distance_m=(0.4, 0.55),
         ball_lateral_m=(-0.08, 0.08),
@@ -175,7 +350,26 @@ class T2DribbleCurriculumCfg:
             "fall": -5.0,
         },
     )
-    full: T2DribbleStageCfg = T2DribbleStageCfg()
+    legacy_full: T2DribbleStageCfg = T2DribbleStageCfg()
+    full: T2DribbleStageCfg = T2DribbleStageCfg(
+        reward_weights={
+            "controlled_velocity": 3.0,
+            "joint_progress": 3.0,
+            "chase_velocity": 0.4,
+            "control_zone": 1.0,
+            "ball_velocity_along_command": 1.0,
+            "repeat_touch": 0.2,
+            "face_ball": 0.5,
+            "loose_ball": -0.5,
+            "upright": 0.7,
+            "pose": 0.4,
+            "foot_clearance": -1.0,
+            "foot_swing_height": -0.15,
+            "angular_momentum": -0.01,
+            "action_rate": -0.05,
+            "foot_slip": -0.15,
+        },
+    )
     touch_confirmation_s: float = 0.2  # 首次足部接触后保持安全姿态这么久才发奖金。
     max_touch_tilt_deg: float = 35.0
     touch_root_height_margin_m: float = 0.1
@@ -186,6 +380,8 @@ class T2DribbleCurriculumCfg:
 @configclass
 class T2DribbleEnvCfg(SoccerBaseEnvCfg):
     skill: str = "dribble"
+    mask_ball_observations: bool = False
+    resample_after_reward: bool = True
     scene: SoccerSceneSettings = SoccerSceneSettings(
         num_envs=16384,
         max_episode_length_s=20.0,
@@ -215,9 +411,11 @@ class T2DribbleEnvCfg(SoccerBaseEnvCfg):
     def apply_training_stage(self, stage_name=None):
         """每次从完整基线重建覆盖值，防止 touch 的参数泄漏到 full。"""
         name = stage_name or self.curriculum.stage
-        if name not in ("touch", "straight", "full"):
-            raise ValueError("T2 dribble stage must be touch, straight or full.")
+        if name not in ("walk", "chase", "carry", "turn", "full", "touch", "straight", "legacy_full"):
+            raise ValueError(f"Unknown T2 dribble stage: {name}")
         self.curriculum.stage = name
+        self.mask_ball_observations = name == "walk"
+        self.resample_after_reward = name not in ("touch", "straight", "legacy_full")
         stage = getattr(self.curriculum, name)
         self.ball.initial_distance_range_m = stage.ball_distance_m
         self.ball.initial_lateral_range_m = stage.ball_lateral_m
@@ -234,6 +432,10 @@ class T2DribbleEnvCfg(SoccerBaseEnvCfg):
         # 默认完整阶段关闭两项辅助奖励，保留跌倒惩罚。
         self.reward.approach_progress.weight = 0.0
         self.reward.first_valid_touch.weight = 0.0
+        if name not in ("touch", "straight", "legacy_full"):
+            # 新课程只用受控球速和合理控球区，避免额外叠加旧版无距离限制的速度收益。
+            self.reward.ball_in_zone.weight = 0.0
+            self.reward.ball_velocity_match.weight = 0.0
         for term_name, weight in stage.reward_weights.items():
             getattr(self.reward, term_name).weight = weight
 

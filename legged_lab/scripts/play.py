@@ -152,7 +152,13 @@ def play():
                 if args_cli.ball_velocity is not None:
                     obs = _override_soccer_ball_command(env, args_cli.ball_velocity)
                 if ball_arrows is not None:
-                    ball_arrows.update(env.ball.data.root_pos_w, env.command, env.ball.data.root_lin_vel_w)
+                    if getattr(env.cfg, "mask_ball_observations", False):
+                        # walk 的目标是机器人速度，箭头锚点放在根部正下方。
+                        anchor = env.robot.data.root_pos_w.clone()
+                        anchor[:, 2] = env.scene.env_origins[:, 2] + env.cfg.ball.radius_m
+                        ball_arrows.update(anchor, env.command, env.robot.data.root_lin_vel_w)
+                    else:
+                        ball_arrows.update(env.ball.data.root_pos_w, env.command, env.ball.data.root_lin_vel_w)
                 if not args_cli.headless:
                     env.sim.render()
             else:

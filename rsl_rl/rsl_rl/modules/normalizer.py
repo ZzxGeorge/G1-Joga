@@ -36,6 +36,8 @@ class EmpiricalNormalization(nn.Module):
         self.register_buffer("_var", torch.ones(shape).unsqueeze(0))
         self.register_buffer("_std", torch.ones(shape).unsqueeze(0))
         self.register_buffer("count", torch.tensor(0, dtype=torch.long))
+        # Optional per-feature floor. Keep the checkpoint schema compatible with older policies.
+        self.register_buffer("std_floor", None, persistent=False)
 
     @property
     def mean(self):
@@ -76,6 +78,8 @@ class EmpiricalNormalization(nn.Module):
         self._mean += rate * delta_mean
         self._var += rate * (var_x - self._var + delta_mean * (mean_x - self._mean))
         self._std = torch.sqrt(self._var)
+        if self.std_floor is not None:
+            self._std = torch.maximum(self._std, self.std_floor)
 
     @torch.jit.unused
     def inverse(self, y):

@@ -3,6 +3,50 @@
 import torch
 
 
+class SoccerStepTracker:
+    """按控制帧跟踪左右脚摆动。物理子步的 foot_air_time 在落地时已清零，不能直接用来发落脚奖。"""
+
+    def __init__(self, zeros):
+        self.air = zeros(2)
+        self.start = zeros(2, 2)
+        self.last_support = zeros(2, 2)
+        self.supported = zeros(2, dtype=torch.bool)
+        self.last_side = zeros(dtype=torch.long)
+
+    def reset(self, ids):
+        for buf in (self.air, self.start, self.last_support, self.supported, self.last_side):
+            buf[ids] = 0
+
+    def advance(self, s, direction, enabled, cfg, dt):
+        ground = s["ground_contact"]
+        feet = s["foot_pos_w"][:, :, :2]
+        root = s["base_pos_w"][:, None, :2]
+        # 只统计从真实支撑开始、另一脚承重且身体与摆动脚均前进的单脚落地。
+        forward = (feet - self.last_support).mul(direction[:, None]).sum(-1)
+        travel = (root - self.start).mul(direction[:, None]).sum(-1)
+        valid = (
+            s["first_ground_contact"]
+            & self.supported
+            & ground.flip(1)
+            & ~s["first_ground_contact"].flip(1)
+            & (self.air >= cfg.step_air_s[0])
+            & (self.air <= cfg.step_air_s[1])
+            & (s["swing_peak"] >= cfg.min_swing_height_m)
+            & (forward >= cfg.min_step_m)
+            & (travel >= cfg.min_step_m * 0.5)
+            & enabled[:, None]
+        )
+        side = valid[:, 0].long() - valid[:, 1].long()
+        s["valid_step"] = side != 0
+        s["alternating_steps"] = (side * self.last_side) < 0
+        s["step_travel"] = (valid * forward).sum(-1)
+        self.last_side[:] = torch.where(side != 0, side, self.last_side)
+        self.supported |= ground
+        self.air[:] = torch.where(ground, 0.0, self.air + dt)
+        self.start[:] = torch.where(ground[:, :, None], root, self.start)
+        self.last_support[:] = torch.where(ground[:, :, None], feet, self.last_support)
+
+
 def advance_ground_air_time(air_time, ground_force, dt, threshold):
     """Track flight using terrain-filtered normal forces, excluding ball/self contacts."""
     grounded = ground_force.norm(dim=-1) > threshold

@@ -28,7 +28,7 @@ def make_config():
     """Evaluate literal stage values and the production apply method, without Isaac imports."""
     defaults = class_values(CFG, "T2DribbleStageCfg")
     curriculum = class_values(CFG, "T2DribbleCurriculumCfg")
-    for name in ("touch", "straight", "full"):
+    for name in ("walk", "chase", "carry", "turn", "full", "touch", "straight", "legacy_full"):
         curriculum[name] = SimpleNamespace(**(copy.deepcopy(defaults) | curriculum[name]))
     weights = class_values(CFG, "T2DribbleRewardCfg")
 
@@ -59,6 +59,7 @@ def make_config():
 class DribbleStageConfigurationTest(unittest.TestCase):
     def test_three_stages_restore_parameters_without_leaking_touch_overrides(self):
         cfg = make_config()
+        cfg.apply_training_stage("touch")
         self.assertEqual(cfg.curriculum.stage, "touch")
         self.assertEqual(cfg.scene.terrain_type, "plane")
         self.assertFalse(cfg.domain_randomization)
@@ -68,7 +69,7 @@ class DribbleStageConfigurationTest(unittest.TestCase):
         self.assertTrue(cfg.domain_randomization)
         self.assertEqual(cfg.domain_rand.push_interval_s, (1e6, 1e6))
         self.assertEqual(cfg.reward.first_valid_touch.weight, 0.5)
-        cfg.apply_training_stage("full")
+        cfg.apply_training_stage("legacy_full")
         self.assertEqual(cfg.scene.terrain_generator, "original_generator")
         self.assertEqual(cfg.ball.initial_distance_range_m, (0.4, 1.0))
         self.assertEqual(cfg.commands.speed_range_m_s, (0.0, 2.0))
@@ -203,6 +204,11 @@ class DribbleExplorationTest(unittest.TestCase):
         env.dribble_failed = torch.zeros(2, dtype=torch.bool)
         env.dribble_initial_in_fov = torch.ones(2, dtype=torch.bool)
         env.has_struck = torch.ones(2, dtype=torch.bool)
+        env.cfg = SimpleNamespace(mask_ball_observations=False)
+        env.soccer_state = {}
+        env._ball_is_lost = lambda state: torch.zeros(2, dtype=torch.bool)
+        env.gait = SimpleNamespace(reset=lambda ids: None)
+        env.motion = SimpleNamespace(reset=lambda ids: None, log=lambda *args: None)
         env.max_episode_length_s = 8
         env.extras = {"log": {}}
         env._geometry = lambda: {"nearest_foot_distance": torch.tensor([0.9, 0.8])}
@@ -340,6 +346,22 @@ class DribbleCheckpointTest(unittest.TestCase):
             self.assertEqual(runner.optimizer.item(), 3)
             self.assertEqual(runner.env.training_steps, 1200)
             self.assertEqual(runner.current_learning_iteration, 50)
+
+    def test_original_full_is_playable_but_cannot_silently_resume_with_new_rewards(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "old.pt"
+            self.make_runner("full").save(path)
+            data = torch.load(path, weights_only=False)
+            del data["infos"]["joga_dribble_version"]
+            for pre_stage in (False, True):
+                if pre_stage:
+                    del data["infos"]["joga_dribble_stage"]
+                torch.save(data, path)
+                self.make_runner("full").load(path, load_optimizer=False)
+                with self.assertRaisesRegex(ValueError, "legacy_full"):
+                    self.make_runner("full").load(path)
+                self.make_runner("legacy_full").load(path)
+                self.make_runner("chase").initialize_from(path)
 
 
 if __name__ == "__main__":

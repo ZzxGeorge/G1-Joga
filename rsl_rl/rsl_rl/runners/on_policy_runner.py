@@ -182,6 +182,10 @@ class OnPolicyRunner:
         privileged_obs = extras["observations"].get(self.privileged_obs_type, obs)
         obs, privileged_obs = obs.to(self.device), privileged_obs.to(self.device)
         self.train_mode()  # switch to train mode (for dropout for example)
+        # The very first action after a handoff must see the same scaling as later actions.
+        if getattr(self, "normalize_initial_observations", False):
+            obs = self.obs_normalizer(obs)
+            privileged_obs = self.privileged_obs_normalizer(privileged_obs)
 
         # Book keeping
         ep_infos = []

@@ -27,6 +27,7 @@ parser.add_argument("--iteration", type=int, default=0, help="Exercise a specifi
 parser.add_argument(
     "--default_pose", action="store_true", help="No policy: hold default joint targets on a plane, with noise/DR off."
 )
+parser.add_argument("--roll_test", action="store_true", help="Measure free rolling on a plane in four T2 environments.")
 add_soccer_perception_args(parser)
 add_t2_dribble_args(parser)
 AppLauncher.add_app_launcher_args(parser)
@@ -39,19 +40,51 @@ from isaaclab.utils.math import quat_apply
 from legged_lab.envs import task_registry
 
 
+def measure_ball_roll(env):
+    """平地自由滚动诊断，绕开策略、推扰和回合 reset。轨迹与机器人横向错开 3 m。"""
+    speeds = torch.tensor([0.3, 0.5, 1.0, 2.0], device=env.device)
+    state = env.ball.data.default_root_state.clone()
+    state[:, :3] = env.scene.env_origins
+    state[:, 0] -= 4.8
+    state[:, 1] += 3
+    state[:, 2] += env.cfg.ball.radius_m
+    state[:, 7:] = 0
+    state[:, 7] = speeds
+    state[:, 11] = speeds / env.cfg.ball.radius_m
+    env.ball.write_root_pose_to_sim(state[:, :7])
+    env.ball.write_root_velocity_to_sim(state[:, 7:])
+    env.scene.write_data_to_sim()
+    env.sim.forward()
+    print(f"[ROLL] initial_m_s={speeds.tolist()}")
+    for tick in range(1, round(5 / env.physics_dt) + 1):
+        env.scene.write_data_to_sim()
+        env.sim.step(render=False)
+        env.scene.update(env.physics_dt)
+        if tick in {round(t / env.physics_dt) for t in (1, 2, 3, 5)}:
+            v = env.ball.data.root_lin_vel_w[:, :2].norm(dim=-1)
+            distance = (env.ball.data.root_pos_w[:, :2] - state[:, :2]).norm(dim=-1)
+            assert torch.isfinite(v).all() and torch.isfinite(distance).all()
+            print(f"[ROLL] t={tick * env.physics_dt:g}s speed_m_s={v.tolist()} displacement_m={distance.tolist()}")
+
+
 def main():
     cfg, _ = task_registry.get_cfgs(args.task)
     update_t2_dribble_cfg(cfg, args)
     update_soccer_perception_cfg(cfg, args)
-    cfg.scene.num_envs = args.num_envs
+    if args.roll_test and (args.task != "t2_soccer_dribble" or args.default_pose):
+        raise ValueError("--roll_test requires t2_soccer_dribble without --default_pose")
+    cfg.scene.num_envs = 4 if args.roll_test else args.num_envs
     cfg.device = args.device
-    if args.default_pose:
+    if args.default_pose or args.roll_test:
         cfg.scene.terrain_type = "plane"
         cfg.scene.terrain_generator = None
         cfg.observation_noise = False
         cfg.domain_randomization = False
     env = task_registry.get_task_class(args.task)(cfg, args.headless)
     try:
+        if args.roll_test:
+            measure_ball_roll(env)
+            return
         env.set_training_iteration(args.iteration)
         ids = torch.arange(env.num_envs, device=env.device)
         env.reset(ids)
@@ -62,6 +95,10 @@ def main():
         assert env.num_actions == expected_actions
         assert obs.shape == (args.num_envs, expected_actor), obs.shape
         assert extras["observations"]["critic"].shape == (args.num_envs, expected_actor + 21)
+        if getattr(cfg, "mask_ball_observations", False):
+            assert not env.actor_history[:, :, -4:].any()
+            assert not env.critic_history[:, :, -4:].any()
+            assert not extras["observations"]["critic"][:, -6:].any()
         assert env.ball_history.shape == (args.num_envs, cfg.domain_rand.ball_delay_max_steps + 1, 4)
         assert torch.allclose(env._camera_mount_quat.norm(dim=-1), torch.ones(args.num_envs, device=env.device))
         if env.pam is not None:

@@ -8,6 +8,38 @@ class SoccerOnPolicyRunner(OnPolicyRunner):
         if train_cfg["num_steps_per_env"] != env.cfg.curriculum_steps_per_iteration:
             raise ValueError("PPO rollout length and Joga curriculum clock must agree.")
         super().__init__(env, train_cfg, **kwargs)
+        self.normalize_initial_observations = self.empirical_normalization and hasattr(env, "normalization_floor")
+        if self.normalize_initial_observations:
+            for normalizer in (self.obs_normalizer, self.privileged_obs_normalizer):
+                # A stage may last much longer than 1e8 samples. Continue accumulating
+                # moments as the command range expands within the stage.
+                normalizer.until = None
+                normalizer.std_floor = env.normalization_floor(normalizer._std)
+
+    def _adapt_stage_statistics(self):
+        if not getattr(self, "normalize_initial_observations", False):
+            return
+        # Keep the fitted moments, but limit their weight in the NEW stage.
+        # The first training observation updates the effective std with the new floors.
+        cap = self.env.cfg.curriculum.normalization_prior_samples
+        for normalizer in (self.obs_normalizer, self.privileged_obs_normalizer):
+            normalizer.count.clamp_(max=cap)
+
+    def log(self, locs, width=80, pad=35):
+        super().log(locs, width, pad)
+        if not self.normalize_initial_observations:
+            return
+        std = self.alg.policy.action_std.detach()
+        names = self.env.cfg.robot.control_joint_names
+        for group, parts in {
+            "leg": ("hip", "knee"),
+            "ankle": ("ankle",),
+            "arm": ("shoulder", "elbow", "wrist"),
+            "waist": ("waist",),
+        }.items():
+            ids = [i for i, name in enumerate(names) if any(part in name for part in parts)]
+            self.writer.add_scalar(f"Policy/{group}_noise_std", std[..., ids].mean().item(), locs["it"])
+        self.writer.add_scalar("Policy/normalization_samples", self.obs_normalizer.count.item(), locs["it"])
 
     def save(self, path, infos=None):
         infos = dict(infos or {})
@@ -16,6 +48,8 @@ class SoccerOnPolicyRunner(OnPolicyRunner):
         infos["joga_perception_mode"] = self.env.cfg.perception_mode
         infos["joga_robot"] = self.env.cfg.robot.model_name
         infos["joga_dribble_stage"] = getattr(self.env.cfg.curriculum, "stage", None)
+        if infos["joga_dribble_stage"] is not None:
+            infos["joga_dribble_version"] = 2
         infos["joga_pam"] = self.env.pam.metadata if self.env.pam is not None else None
         super().save(path, infos)
 
@@ -41,6 +75,10 @@ class SoccerOnPolicyRunner(OnPolicyRunner):
         stage = getattr(self.env.cfg.curriculum, "stage", None)
         # Legacy T2 dribble checkpoints predate the staged workflow and used the full task.
         saved_stage = metadata.get("joga_dribble_stage") or ("full" if stage is not None else None)
+        if saved_stage == "full" and metadata.get("joga_dribble_version", 1) == 1:
+            # Original full has identical play inputs, but a different training objective.
+            if load_optimizer or stage == "legacy_full":
+                saved_stage = "legacy_full"
         if not new_stage and saved_stage != stage:
             raise ValueError(
                 f"Checkpoint stage={saved_stage}, selected stage={stage}. "
@@ -48,6 +86,7 @@ class SoccerOnPolicyRunner(OnPolicyRunner):
             )
         infos = super().load(path, load_optimizer)
         if new_stage:
+            self._adapt_stage_statistics()
             self.env.set_training_iteration(0)
             self.current_learning_iteration = 0
         elif infos and "joga_training_steps" in infos:

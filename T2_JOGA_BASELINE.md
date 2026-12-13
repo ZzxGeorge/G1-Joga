@@ -3,10 +3,10 @@
 本文说明统一工程中的 T2 配置。G1 配置见 [G1_JOGA_BASELINE.md](G1_JOGA_BASELINE.md)。
 
 **当前训练主线为 T2 dribble。分阶段探索训练、奖励与完整命令见
-[T2_DRIBBLE_TRAINING.md](T2_DRIBBLE_TRAINING.md)。默认阶段为 touch，用 `--dribble_stage` 选择 straight/full。**
+[T2_DRIBBLE_TRAINING.md](T2_DRIBBLE_TRAINING.md)。默认从 walk 开始，按表现手动切换 chase、carry、turn、full。**
 
-本仓库保存 T2 和 G1 足球开发版本，目标仓库为
-`https://github.com/Soccer-BFM/JOGA_reproduction`，统一分支为 `zzx/JOGA`。
+本仓库保存 T2 和 G1 足球开发版本，当前主要使用个人仓库
+`https://github.com/ZzxGeorge/G1-Joga` 的 `main`。
 通过任务名选择机器人，不再按机器人拆分 Git 分支。
 
 ## 当前状态
@@ -28,7 +28,7 @@
 
 ```bash
 conda activate isaaclab
-git clone --single-branch --branch zzx/JOGA https://github.com/Soccer-BFM/JOGA_reproduction.git t2-joga
+git clone --single-branch --branch main https://github.com/ZzxGeorge/G1-Joga.git t2-joga
 cd t2-joga
 python -m pip install -e . -e ./rsl_rl
 export OMNI_KIT_ALLOW_ROOT=1  # root 容器需要
@@ -39,14 +39,14 @@ export OMNI_KIT_ALLOW_ROOT=1  # root 容器需要
 本地 TensorBoard 日志：
 
 ```bash
-python legged_lab/scripts/train.py --task t2_soccer_dribble --perception_mode dr \
+python legged_lab/scripts/train.py --task t2_soccer_dribble --dribble_stage walk --max_iterations 4000 --perception_mode dr \
   --num_envs 4096 --seed 42 --headless --logger tensorboard
 ```
 
 使用 W&B 时，先通过 `wandb login` 配置本人凭据。按需设置 `WANDB_ENTITY`，不要将 API key 写进代码或提交到 Git。
 
 ```bash
-python legged_lab/scripts/train.py --task t2_soccer_dribble --perception_mode dr \
+python legged_lab/scripts/train.py --task t2_soccer_dribble --dribble_stage walk --max_iterations 4000 --perception_mode dr \
   --num_envs 4096 --seed 42 --headless --logger wandb \
   --log_project_name t2_soccer --run_name l40_dr_seed42
 ```
@@ -57,10 +57,10 @@ python legged_lab/scripts/train.py --task t2_soccer_dribble --perception_mode dr
 有图形界面时，播放默认日志目录中的最新 checkpoint：
 
 ```bash
-python legged_lab/scripts/play.py --task t2_soccer_dribble --num_envs 1
+python legged_lab/scripts/play.py --task t2_soccer_dribble --dribble_stage walk --num_envs 1
 ```
 
-本分支不包含 checkpoint，需要自行训练或另行提供 `logs/t2_soccer_dribble/` 中的模型文件。
+本分支不包含 checkpoint，需要自行训练或另行提供 `logs/t2_soccer_dribble_<stage>/` 中的模型文件。
 
 ## 主要代码入口
 
@@ -68,7 +68,7 @@ python legged_lab/scripts/play.py --task t2_soccer_dribble --num_envs 1
 | --- | --- |
 | 公共足球配置、环境 | `legged_lab/envs/booster/soccer_base_cfg.py`、`soccer_base_env.py` |
 | 四个技能的独立环境、配置 | `legged_lab/envs/booster/t2_{dribble,pass,shoot,receive}_{env,cfg}.py` |
-| 奖励与事件计算 | `legged_lab/mdp/soccer.py` |
+| 奖励与事件计算 | `legged_lab/mdp/soccer.py`、`legged_lab/mdp/t2_dribble.py` |
 | 足球场景与接触过滤 | `legged_lab/utils/env_utils/soccer_scene.py` |
 | T2 模型、执行器 | `legged_lab/assets/booster_t2/` |
 | PAM | `legged_lab/perception/`、`legged_lab/scripts/*pam*.py` |

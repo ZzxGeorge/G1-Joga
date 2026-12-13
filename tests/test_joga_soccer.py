@@ -260,6 +260,21 @@ class SoccerRewardTest(unittest.TestCase):
             "dribble_first_valid_touch": z().bool(),
             "dribble_failed": z().bool(),
         }
+        for key in (
+            "robot_velocity_tracking",
+            "robot_forward",
+            "heading_alignment",
+            "standstill",
+            "valid_step",
+            "alternating_steps",
+            "chase_velocity",
+            "control_zone",
+            "controlled_velocity",
+            "joint_progress",
+            "repeat_touch",
+            "loose_ball",
+        ):
+            self.s[key] = z()
         self.cfg = SimpleNamespace(pose_std_moving_rad=0.6, pose_std_standing_rad=0.3)
 
     def terms(self):
