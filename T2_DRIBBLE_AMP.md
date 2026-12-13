@@ -16,7 +16,7 @@
 
 ## 2. 云端运行
 
-在项目根目录用 Bash 执行。仓库的 `.gitignore` 排除了 datasets，仅同步代码不会带上专家动作。默认路径应放置原有 83 列走跑 TXT。目录不同可在 smoke 和 train 命令中增加 `--amp_motion_dir /实际路径/motion_amp_expert_t2`。播放不读取 TXT。
+在项目根目录用 Bash 执行。Git 已允许跟踪 `motion_amp_expert_t2/` 和 `motphys_t2/`，数据文件提交并推送后可随仓库同步。训练前确认云端默认目录下有 83 列走跑 TXT。目录不同可在 smoke 和 train 命令中增加 `--amp_motion_dir /实际路径/motion_amp_expert_t2`。播放不读取 TXT。
 
 ### 检查环境和数据
 

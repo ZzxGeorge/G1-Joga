@@ -587,7 +587,7 @@ python legged_lab/scripts/play.py --task t2_soccer_dribble --num_envs 1 --ball_v
 **设计与范围**
 
 - 用户报告 walk 出现前跳以匹配速度。先检查走跑先验对步态的影响，再从同一个 walk 模型比较追球时的 fixed 与 masked。保留 off 对照。只用原有 T2 走跑 TXT，暂不训练第二个足球判别器。
-- `motphys_t2` 本地 406 个 32 列 CSV 共 38,269 帧，含 dribble 73 段和 adjust 24 段。关节序与去除腕部后的 URDF 对齐，未发现非有限数。原始帧率未确认，后续转换需处理头部两列。两个动作目录均被 Git 忽略。
+- `motphys_t2` 本地 406 个 32 列 CSV 共 38,269 帧，含 dribble 73 段和 adjust 24 段。关节序与去除腕部后的 URDF 对齐，未发现非有限数。原始帧率未确认，后续转换需处理头部两列。
 
 **代码实现**
 
@@ -603,3 +603,7 @@ python legged_lab/scripts/play.py --task t2_soccer_dribble --num_envs 1 --ball_v
 **云端待验证**
 
 - 尚未运行带 AMP 的 Isaac Lab / PhysX、L40 训练或播放。建议从头验证 masked walk，检查相同速度下同步落地、腾空、垂直起伏和速度误差，再做同源 chase 对照。详细命令和验收项见 [AMP 实验记录](T2_DRIBBLE_AMP.md)。未提交或推送。
+
+### 2026-12-13：T2 专家数据的 Git 跟踪范围
+
+- 调整 `.gitignore`，允许跟踪 `motion_amp_expert_t2/` 的 132 个走跑 TXT 和 `motphys_t2/` 的 406 个足球 CSV，其他数据集继续忽略。此次仅修改忽略规则和说明，未暂存、提交或推送数据。

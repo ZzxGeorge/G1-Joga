@@ -15,8 +15,10 @@ wandb/
 Exported_policy/
 tmp/
 
-# AMP dataset - don't track bulky motion files
-legged_lab/envs/booster/datasets/
+# 允许跟踪 T2 走跑和足球专家数据，其他数据集继续忽略。
+/legged_lab/envs/booster/datasets/*
+!/legged_lab/envs/booster/datasets/motion_amp_expert_t2/
+!/legged_lab/envs/booster/datasets/motphys_t2/
 
 # Shell scripts
 run_bash.sh
