@@ -17,6 +17,8 @@ class SoccerOnPolicyRunner(OnPolicyRunner):
                 # moments as the command range expands within the stage.
                 normalizer.until = None
                 normalizer.std_floor = env.normalization_floor(normalizer._std)
+            if getattr(env.cfg.curriculum, "stage", None) == "walk":
+                env.walk_obs_normalizer = self.obs_normalizer
         cfg = getattr(env.cfg, "locomotion_amp", None)
         if cfg is not None and cfg.mode != "off":
             from rsl_rl.algorithms.soccer_amp import SoccerAMP
@@ -33,6 +35,8 @@ class SoccerOnPolicyRunner(OnPolicyRunner):
                 self.is_distributed,
             )
             env.enable_locomotion_amp(cfg)
+            if self.locomotion_amp.walk and hasattr(env, "attach_walk_experts"):
+                env.attach_walk_experts(self.locomotion_amp.experts)
 
     def _adapt_stage_statistics(self):
         if not getattr(self, "normalize_initial_observations", False):
@@ -71,6 +75,8 @@ class SoccerOnPolicyRunner(OnPolicyRunner):
         infos["joga_dribble_stage"] = getattr(self.env.cfg.curriculum, "stage", None)
         if infos["joga_dribble_stage"] is not None:
             infos["joga_dribble_version"] = 2
+        if infos["joga_dribble_stage"] == "walk":
+            infos["joga_walk_version"] = 2
         infos["joga_pam"] = self.env.pam.metadata if self.env.pam is not None else None
         if self.locomotion_amp is not None:
             infos["joga_locomotion_amp"] = self.locomotion_amp.state_dict()
@@ -98,6 +104,8 @@ class SoccerOnPolicyRunner(OnPolicyRunner):
         stage = getattr(self.env.cfg.curriculum, "stage", None)
         # Legacy T2 dribble checkpoints predate the staged workflow and used the full task.
         saved_stage = metadata.get("joga_dribble_stage") or ("full" if stage is not None else None)
+        if load_optimizer and stage == saved_stage == "walk" and metadata.get("joga_walk_version") != 2:
+            raise ValueError("Old walk objective: use --init_from or start a fresh walk run.")
         if saved_stage == "full" and metadata.get("joga_dribble_version", 1) == 1:
             # Original full has identical play inputs, but a different training objective.
             if load_optimizer or stage == "legacy_full":

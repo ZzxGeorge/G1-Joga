@@ -283,6 +283,31 @@ class SoccerBaseEnv(VecEnv, ABC):
     def _task_success(self, state):
         return self._zeros(dtype=torch.bool)
 
+    def _prepare_robot_reset(self, env_ids, root, q, dq):
+        """任务可在写入仿真之前调整本批机器人的参考姿态与速度。"""
+
+    def _reset_materials(self, env_ids):
+        """足球回合随机材质。使用启动材质事件的任务可覆盖此方法。"""
+        n = len(env_ids)
+        if self.cfg.domain_randomization:
+            buckets = self.cfg.domain_rand.material_buckets
+            # 材质接口使用 CPU 下标，一次重置只传回一次。
+            cpu_ids = env_ids.cpu()
+            robot_material = self.robot.root_physx_view.get_material_properties()
+            foot_buckets = torch.linspace(*self.cfg.domain_rand.foot_ground_friction, buckets)
+            foot_mu = foot_buckets[torch.randint(buckets, (n,))]
+            for component in (0, 1):
+                robot_material[cpu_ids[:, None], self._foot_shape_ids, component] = foot_mu[:, None]
+            self.robot.root_physx_view.set_material_properties(robot_material, cpu_ids)
+            material = self.ball.root_physx_view.get_material_properties()
+            mu_buckets = torch.linspace(*self.cfg.domain_rand.ball_ground_friction, buckets)
+            mu = mu_buckets[torch.randint(buckets, (n,))]
+            material[cpu_ids, :, 0] = mu[:, None]
+            material[cpu_ids, :, 1] = mu[:, None]
+            restitution_buckets = torch.linspace(*self.cfg.ball.restitution_range, buckets)
+            material[cpu_ids, :, 2] = restitution_buckets[torch.randint(buckets, (n,))][:, None]
+            self.ball.root_physx_view.set_material_properties(material, cpu_ids)
+
     def reset(self, env_ids):
         if len(env_ids) == 0:
             return
@@ -290,7 +315,6 @@ class SoccerBaseEnv(VecEnv, ABC):
         self.scene.reset(env_ids)
         q = self.robot.data.default_joint_pos[env_ids].clone()
         dq = self.robot.data.default_joint_vel[env_ids].clone()
-        self.robot.write_joint_state_to_sim(q, dq, env_ids=env_ids)
         root = self.robot.data.default_root_state[env_ids].clone()
         root[:, :3] += self.scene.env_origins[env_ids]
         yaw = self._uniform(self.cfg.domain_rand.reset_yaw_rad, n)
@@ -301,6 +325,8 @@ class SoccerBaseEnv(VecEnv, ABC):
         zero = torch.zeros_like(yaw)
         root[:, 3:7] = quat_from_euler_xyz(zero, zero, yaw)
         root[:, 7:] = 0
+        self._prepare_robot_reset(env_ids, root, q, dq)
+        self.robot.write_joint_state_to_sim(q, dq, env_ids=env_ids)
         self.robot.write_root_pose_to_sim(root[:, :7], env_ids=env_ids)
         self.robot.write_root_velocity_to_sim(root[:, 7:], env_ids=env_ids)
         self.robot.set_joint_position_target(q, env_ids=env_ids)
@@ -320,24 +346,7 @@ class SoccerBaseEnv(VecEnv, ABC):
         ball[:, 11] = ball[:, 7] / self.cfg.ball.radius_m
         self.ball.write_root_pose_to_sim(ball[:, :7], env_ids=env_ids)
         self.ball.write_root_velocity_to_sim(ball[:, 7:], env_ids=env_ids)
-        if self.cfg.domain_randomization:
-            buckets = self.cfg.domain_rand.material_buckets
-            # 材质接口使用 CPU 下标，一次重置只传回一次。
-            cpu_ids = env_ids.cpu()
-            robot_material = self.robot.root_physx_view.get_material_properties()
-            foot_buckets = torch.linspace(*self.cfg.domain_rand.foot_ground_friction, buckets)
-            foot_mu = foot_buckets[torch.randint(buckets, (n,))]
-            for component in (0, 1):
-                robot_material[cpu_ids[:, None], self._foot_shape_ids, component] = foot_mu[:, None]
-            self.robot.root_physx_view.set_material_properties(robot_material, cpu_ids)
-            material = self.ball.root_physx_view.get_material_properties()
-            mu_buckets = torch.linspace(*self.cfg.domain_rand.ball_ground_friction, buckets)
-            mu = mu_buckets[torch.randint(buckets, (n,))]
-            material[cpu_ids, :, 0] = mu[:, None]
-            material[cpu_ids, :, 1] = mu[:, None]
-            restitution_buckets = torch.linspace(*self.cfg.ball.restitution_range, buckets)
-            material[cpu_ids, :, 2] = restitution_buckets[torch.randint(buckets, (n,))][:, None]
-            self.ball.root_physx_view.set_material_properties(material, cpu_ids)
+        self._reset_materials(env_ids)
         for name in (
             "action",
             "previous_action",
@@ -394,8 +403,8 @@ class SoccerBaseEnv(VecEnv, ABC):
         else:
             self.ball_delay_steps[env_ids] = 0
 
-    def enable_locomotion_amp(self, cfg):
-        """供训练和冒烟检查使用。按名称映射专家关节，独立于 PhysX 的内部排列。"""
+    def _expert_joint_ids(self):
+        """按名称映射专家关节，独立于 PhysX 的内部排列。"""
         names = [
             name
             for name in self.cfg.robot.control_joint_names
@@ -403,7 +412,11 @@ class SoccerBaseEnv(VecEnv, ABC):
         ]
         if len(names) != 23:
             raise ValueError("Expected 23 T2 expert joints after excluding head and wrists.")
-        self._amp_joints = torch.tensor(self._ordered_joint_ids(names), device=self.device)
+        return torch.tensor(self._ordered_joint_ids(names), device=self.device)
+
+    def enable_locomotion_amp(self, cfg):
+        """供训练和冒烟检查使用。"""
+        self._amp_joints = self._expert_joint_ids()
         elbows, actual = self.robot.find_bodies(list(cfg.elbow_names), preserve_order=True)
         if list(actual) != list(cfg.elbow_names):
             raise ValueError("T2 AMP elbow link names do not match the articulation.")
@@ -739,7 +752,7 @@ class SoccerBaseEnv(VecEnv, ABC):
                 - data.default_joint_pos[:, self.control_ids],  # 关节位置相对默认姿态
                 data.joint_vel[:, self.control_ids] - data.default_joint_vel[:, self.control_ids],  # 关节速度相对默认值
                 self.action,  # 上一步动作
-                self.command,  # 世界系目标球速度
+                self.command,  # 世界系目标球速度；walk 预训练用世界系机器人 XY 速度和转向角速度
                 yaw,  # 机器人航向角
                 torch.cat((xyz, visible.float()[:, None]), -1),  # 相机系中的球位置以及可见标志 visible
             ),
@@ -832,6 +845,8 @@ class SoccerBaseEnv(VecEnv, ABC):
         lost = self._ball_is_lost(s)
         success = self._task_success(s)
         done = fallen | lost | time_out | success
+        if "task_failure" in s:
+            done |= s["task_failure"]
         # 先用策略选动作时看到的命令计分，然后为下帧观测采样。终止环境由 reset 采样。
         if getattr(self.cfg, "resample_after_reward", False):
             self._sample_commands(((self.command_remaining <= 0) & ~done).nonzero().flatten())

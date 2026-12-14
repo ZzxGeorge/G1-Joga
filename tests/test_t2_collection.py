@@ -1,12 +1,13 @@
 """固定 CPU 张量核对采集路径，不启动仿真或优化器。"""
 
+import ast
 import math
 import unittest
 from abc import ABC, abstractmethod
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
 
-from test_joga_soccer import BASE, class_values, load_file, stage_value, torch
+from test_joga_soccer import BASE, ROOT, class_values, load_file, stage_value, torch
 from test_t2_dribble_stages import extract_class, make_config
 
 
@@ -22,6 +23,7 @@ def build_classes(core, motion, extract=extract_class):
         quat_apply=lambda q, x: x,
         quat_apply_inverse=lambda q, x: x,
         quat_from_euler_xyz=lambda x, y, z: torch.stack((torch.ones_like(x), x, y, z), -1),
+        quat_mul=lambda q, identity: q,
         euler_xyz_from_quat=lambda q: q[:, 1:].unbind(-1),
     )
     namespace.update(vars(core))
@@ -54,6 +56,11 @@ def fixture(cls, stage, n=4):
         env._cache_index_tensors()
     env.extras = {}
     env.command[:, 0] = 0.6
+    if stage == "walk":
+        env.command_generator.command.copy_(env.command)
+        env.contact = NS(data=NS(net_forces_w_history=env._zeros(4, 2, 3)))
+        env._walk_contact_ids = [0, 1]
+        env.max_episode_length = 1000
     env.episode_length_buf[:] = 1
     z = env._zeros
     gen = torch.Generator().manual_seed(77)
@@ -67,6 +74,7 @@ def fixture(cls, stage, n=4):
         root_lin_vel_w=rand(3),
         root_lin_vel_b=rand(3),
         root_ang_vel_b=rand(3),
+        root_ang_vel_w=z(3),
         projected_gravity_b=rand(3),
         body_pos_w=rand(4, 3),
         body_quat_w=z(4, 4),
@@ -105,12 +113,17 @@ def fixture(cls, stage, n=4):
     return env
 
 
-def rewards(env, core, motion):
-    return {
-        k: getattr(core if hasattr(core, k) else motion, k)(env) * term.weight * env.step_dt
-        for k, term in vars(env.cfg.reward).items()
-        if term.weight
-    }
+def walk_tracking(env):
+    # 直接执行旧步态的三项跟踪和静止门控，不导入仿真依赖。
+    names = ("track_lin_vel_x_exp", "track_lin_vel_y_exp", "track_ang_vel_z_exp", "still_when_move_command")
+    terms = [getattr(env.cfg.reward, name) for name in names]
+    path = ROOT / "legged_lab/mdp/rewards.py"
+    namespace = dict(torch=torch, SceneEntityCfg=lambda name: None)
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    body = [ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0)]
+    body += [n for n in tree.body if isinstance(n, ast.FunctionDef) and "mdp." + n.name in {t.func for t in terms}]
+    exec(compile(ast.fix_missing_locations(ast.Module(body=body, type_ignores=[])), str(path), "exec"), namespace)
+    return sum(namespace[t.func.split(".")[-1]](env, **t.params) * t.weight for t in terms)
 
 
 @unittest.skipIf(torch is None, "PyTorch required")
@@ -143,7 +156,7 @@ class CollectionTest(unittest.TestCase):
                 s["fallen"] = torch.tensor([False, tick == 13, False, False])
                 env._update_events(s)
                 self.assertEqual(s["self_collision_count"].tolist(), [1, 0, 0, 0])
-                results.append(rewards(env, self.core, self.motion))
+                results.append((walk_tracking(env), self.core.action_rate(env), self.motion.walk_termination(env)))
                 env.previous_ground.copy_(s["ground_contact"])
                 env.swing_peak.masked_fill_(s["ground_contact"], 0)
             torch.testing.assert_close(*results, rtol=0, atol=0)
@@ -151,7 +164,7 @@ class CollectionTest(unittest.TestCase):
         self.assertTrue(lean.motion.sums["steps"].sum() > 0)
         lean.robot.root_physx_view.get_masses.assert_not_called()
         lean._ground_forces.assert_not_called()
-        lean.cfg.reward.first_valid_touch.weight = 1
+        lean.cfg.reward.first_valid_touch = NS(weight=1)
         self.assertFalse(lean._can_skip_ball_state())
 
     def test_privileged_data_matches_current_frame_across_partial_reset(self):

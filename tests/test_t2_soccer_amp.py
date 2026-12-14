@@ -72,6 +72,7 @@ class SoccerAmpTest(unittest.TestCase):
         self.cfg = amp_cfg()
         self.cfg.mode, self.cfg.motion_dir = "masked", tmp.name
         self.cfg.hidden_dims = (16, 8)
+        self.cfg.walk_preload = 128
         self.cfg.batch_size, self.cfg.min_samples, self.cfg.updates_per_rollout = 4, 2, 1
         self.clip("walk_forward.txt", [0.4, 0.5, 0, 0.7, 0.8])
         self.clip("run_forward.txt", [1.6, 1.7, 1.8])
@@ -83,6 +84,8 @@ class SoccerAmpTest(unittest.TestCase):
 
     def clip(self, name, speeds, dt=0.02, width=83):
         data = torch.zeros(len(speeds), width)
+        if width >= 7:
+            data[:, 6] = 1
         if width > 42:
             data[:, 42] = torch.tensor(speeds)
             data[:, 7] = torch.arange(len(speeds))
@@ -102,8 +105,9 @@ class SoccerAmpTest(unittest.TestCase):
     def test_expert_pairs_are_adjacent_and_stage_filtered(self):
         (self.root / "dribble.csv").write_text("not an expert TXT")
         data = self.amp("walk").experts
-        self.assertEqual(data.moving[:, [0, 64]].tolist(), [[0, 1], [3, 4]])
-        self.assertEqual(data.idle.shape, (2, 128))
+        self.assertEqual(data.moving.shape, (8, 128))
+        self.assertTrue((data.moving[:, 64] - data.moving[:, 0] == 1).all())
+        self.assertEqual(data.sample_reset(5).shape, (5, 71))
         self.assertEqual(self.amp("chase").experts.moving.shape, (4, 128))
         self.clip("walk_forward.txt", [1.0, 1.0], dt=0.01)
         with self.assertRaisesRegex(ValueError, "FrameDuration"):
@@ -150,7 +154,8 @@ class SoccerAmpTest(unittest.TestCase):
             torch.testing.assert_close(self.step(amp, d), torch.full((4,), 0.16))
             r = self.step(amp, d)
             weight = torch.tensor([0.1, 0.1, 0.55, 1.0]) if stage == "carry" and mode == "masked" else torch.ones(4)
-            torch.testing.assert_close(r, 0.16 - 0.02 * weight)
+            expected = 0.7 * 0.16 + 0.3 * 0.4 if stage == "walk" else 0.16 - 0.02 * weight
+            torch.testing.assert_close(r, expected * torch.ones(4))
             self.assertEqual(amp.valid[1].tolist(), [True] * 4 if stage == "walk" else [False, False, True, True])
 
     def test_hopping_diagnostics_distinguish_simultaneous_landings(self):
@@ -273,7 +278,8 @@ class SoccerAmpTest(unittest.TestCase):
         calls = runner.alg.process_env_step.call_args_list
         self.assertEqual(len(calls), 24)
         torch.testing.assert_close(calls[0].args[0], task)
-        self.assertTrue((calls[-1].args[0] < task).all())
+        self.assertTrue((calls[-1].args[0] >= 0.7 * task).all())
+        self.assertTrue((calls[-1].args[0] <= 0.7 * task + 0.24).all())
         torch.testing.assert_close(task, torch.full((4,), 0.15))
         runner.locomotion_amp.update.assert_called_once()
 
@@ -288,3 +294,18 @@ class SoccerAmpTest(unittest.TestCase):
         self.clip("walk_forward.txt", [0.32, 0.4, 0.45])
         with self.assertRaisesRegex(ValueError, "expert files changed"):
             self.runner("walk", "masked").load(path)
+
+    def test_walk_discriminator_size_survives_chase_transfer_and_resume(self):
+        path = self.root / "walk.pt"
+        source = self.runner("walk", "masked")
+        source.save(path)
+        self.cfg.hidden_dims = (4,)
+        chase = self.runner("chase", "masked")
+        chase.initialize_from(path)
+        self.assertEqual(chase.locomotion_amp.cfg.hidden_dims, (16, 8))
+        chase.save(path)
+        resumed = self.runner("chase", "masked")
+        resumed.load(path)
+        torch.testing.assert_close(
+            resumed.locomotion_amp.discriminator.state_dict(), source.locomotion_amp.discriminator.state_dict()
+        )

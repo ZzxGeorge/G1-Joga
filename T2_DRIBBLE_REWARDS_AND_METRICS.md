@@ -1,6 +1,6 @@
 # T2 盘带奖励与训练曲线速查
 
-可选走跑 AMP 在 Runner 中叠加单步风格扣分，保留原有任务奖励。新增 `AMP/*`、双脚腾空、同步落地与根部垂直速度曲线见 [AMP 实验记录](T2_DRIBBLE_AMP.md#5-观察曲线与验收)。
+walk 默认使用正向 AMP 风格奖励。带球阶段可选走跑 AMP，在 Runner 中叠加单步风格扣分。见 [AMP 实验记录](T2_DRIBBLE_AMP.md#5-观察曲线与验收)。
 
 适用范围为 2026-12-13 五阶段提交 `91cf57c` 中的 `t2_soccer_dribble`，以及可选的旧版对照。下文按代码定义解释曲线，示例数字用于演算。实际运行的参数以该次日志中的 `params/env.yaml` 和 `params/agent.yaml` 为准。
 
@@ -24,8 +24,8 @@
 
 每个策略步 `Δt = 0.005 × 4 = 0.02 s`。每秒 50 步。表中的权重已经包含正负号。
 
-- **连续项**每步得分为 `权重 × 原始值 × 0.02`。例如 walk 的速度完全匹配时，单步得 0.08 分，持续 1 秒得 4 分。
-- **事件项** `valid_step`、`alternating_steps`、`first_valid_touch`、`repeat_touch`、`fall` 在函数内先除以 Δt，一次事件直接按权重计分。walk 中一个符合交替条件的有效落脚同时得 0.10 和 0.06 分。
+- **连续项**每步得分为 `权重 × 原始值 × 0.02`。walk 三轴完全匹配时，每项单步得 0.06 分，三项合计 0.18 分，之后再做 AMP 融合。
+- **事件项** `valid_step`、`alternating_steps`、`first_valid_touch`、`repeat_touch`、`fall` 在函数内先除以 Δt，一次事件直接按权重计分。新版 walk 保留步频诊断，取消落脚奖金。
 - **进展项** `approach_progress` 也抵消 Δt，按米计分。chase 中刷新最小距离 5 cm 得 `2 × 0.05 = 0.10` 分。
 - `foot_swing_height`、`soft_landing` 只在落地帧有值，仍按连续项乘 Δt。不要把它们的权重当作单次扣分。
 - 负权重项在图上通常小于等于 0。往 0 靠近表示累计扣分减少，也可能是回合更短或脚根本没动。
@@ -41,15 +41,37 @@
 
 举例，carry 最长 15 s。如果这一步重置的 10 个回合中 2 个跌倒，这批 `Episode_Reward/fall` 为 `−5 × 2 / 10 / 15 ≈ −0.0667`。如果只有这批，`Dribble/fall_rate` 为 0.2。同理，carry 每回合都拿到一次首触奖金时，`Episode_Reward/first_valid_touch` 也只有 `0.3 / 15 = 0.02`。
 
-最大时长依次为 walk 12 s、chase 12 s、carry 15 s、turn 18 s、full 20 s。旧 touch、straight、legacy_full 分别为 8、15、20 s。训练启动时首批环境随机化回合计时，首批短回合会影响累计距离和长度。
+最大时长依次为 walk 20 s、chase 12 s、carry 15 s、turn 18 s、full 20 s。旧 touch、straight、legacy_full 分别为 8、15、20 s。训练启动时首批环境随机化回合计时，首批短回合会影响累计距离和长度。
 
 分项计分和重置分母依据 [Isaac Lab 2.3.2 RewardManager 源码](https://github.com/isaac-sim/IsaacLab/blob/v2.3.2/source/isaaclab/isaaclab/managers/reward_manager.py#L93-L145)。本仓库的 [OnPolicyRunner](rsl_rl/rsl_rl/runners/on_policy_runner.py) 负责下一层聚合。
 
 ## 全部权重
 
-每一行对应 `Episode_Reward/` 加该行名称。数值来自 [阶段配置](legged_lab/envs/booster/t2_dribble_cfg.py) 应用覆盖后的结果。**· 表示权重为零**。前五列为当前主线，后三列用于旧模型对照。旧日志中的 `full` 对应这里的 `legacy_full`。
+### walk V2
 
-| 奖励项 | walk | chase | carry | turn | full | touch | straight | legacy_full |
+沿用 [T2RewardCfg](legged_lab/envs/booster/t2_walk_cfg.py#L47) 的 21 项权重。以下名称对应 `Episode_Reward/` 后缀。总任务分进入 Runner 后再按 [AMP 融合公式](T2_DRIBBLE_AMP.md#4-风格奖励和负样本) 计分。
+
+| 奖励项 | 权重 | 原始值与用途 |
+|---|---:|---|
+| `track_lin_vel_x_exp`、`track_lin_vel_y_exp`、`track_ang_vel_z_exp` | 各 3 | 三轴分别取 exp(−误差² / 0.5²)。机体系水平速度、世界系角速度以 0.1 新值滤波 |
+| `lin_vel_z_l2`、`ang_vel_xy_l2` | −1、−0.05 | 机体系垂直速度平方、横滚俯仰角速度平方和 |
+| `energy`、`torque` | −1e−8、−1e−6 | 关节功率向量范数、力矩平方和 |
+| `dof_vel_l2`、`dof_acc_l2` | −1e−5、−1e−7 | 关节速度、加速度平方和 |
+| `action_rate_l2` | −0.1 | 足球环境中相邻两步 31 维动作差的平方和 |
+| `undesired_contacts` | −1 | 指定非足部链接在接触历史内净接触力超过 1 N 的数量 |
+| `body_orientation_l2`、`waist_pitch_roll_deviation` | −3、−5 | 躯干重力水平投影平方和、腰部 pitch 和 roll 偏离默认值的平方和 |
+| `termination_penalty` | −1000 | 非超时终止，按 0.02 s 积分后 −20 分，不再叠加旧 walk 的 −5 分 |
+| `feet_slide`、`feet_too_near` | −0.25、−2 | 接触脚水平速率之和、双踝三维距离低于 0.2 m 的差值 |
+| `feet_stumble`、`dof_pos_limits` | −2、−20 | 足部水平受力超过竖直受力绝对值的 5 倍、关节超限量 |
+| `feet_y_distance` | −8 | 横向目标绝对值低于 0.1 时，机体系左右脚横向间距偏离 0.2 m 的绝对值 |
+| `joint_vel_when_no_move_command` | −0.1 | 三维命令模长 <0.1 时关节速度平方和，封顶 0.5 |
+| `still_when_move_command` | −2 | 三维命令模长 ≥0.1 时的水平速度误差，加 0.5 倍转向速度误差，水平速度低于 0.08 时再加 0.5 |
+
+### 足球阶段和历史 walk
+
+下表 walk V1 列只用于解读旧日志。其余列来自 [阶段配置](legged_lab/envs/booster/t2_dribble_cfg.py)。**· 表示权重为零**。旧日志中的 full 对应 legacy_full。
+
+| 奖励项 | walk V1 | chase | carry | turn | full | touch | straight | legacy_full |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `robot_velocity_tracking` | 4 | · | · | · | · | · | · | · |
 | `robot_forward` | 1.5 | · | · | · | · | · | · | · |
@@ -185,6 +207,8 @@
 | `Locomotion/forward_speed` | 仅 M 为 1 的帧，平均 `v·u`，m/s | 负数代表反向。chase 仍按命令方向投影，朝球方向另看 chase_speed |
 | `Locomotion/standstill_rate` | M 为 1 的帧中，根部速度 <0.08 m/s 的比例 | 下降说明静止减少。侧滑或摇晃也能使它下降 |
 | `Locomotion/velocity_error` | 仅 walk。全回合平均 `norm(v−c)`，m/s | 越小越贴合指令，含方向误差和零命令 |
+| `Locomotion/yaw_rate_error` | walk 每帧世界系 yaw 角速度绝对误差的回合均值，rad/s | 越小越接近转向指令 |
+| `Locomotion/tracking_termination_rate` | walk 双脚持续支撑或航向偏差超限触发重置的回合比例 | 结合跌倒率和命令类别定位失败，可同时触发 |
 | `Locomotion/step_frequency` | 有效落脚总数 ÷ 实际观测秒数，步/s | 左右脚合计，包含站立时间。脚尖挪动或双脚同时落地可能不计数 |
 | `Locomotion/stride_length` | 有效落脚中，同一只脚从上次支撑位置到新落点的前进投影均值，m | 无有效步则省略。和左右脚之间的间距不同 |
 | `Locomotion/double_support_rate` | 双脚同时接地的帧数 ÷ 全部帧数 | 接近 1 且步频很低时检查站立或拖脚。极低时也要检查跳跃、跌倒 |
@@ -244,12 +268,12 @@ W&B 默认横轴是 PPO 迭代号。每个环境每轮采集 24 步，约 0.48 s
 | 字段 | 含义 |
 | --- | --- |
 | `Train/mean_reward` | 近 100 个完成回合的未折扣累计总分均值。分数上升时，先区分回合延长和单位时间表现改善 |
-| `Train/mean_episode_length` | 同一窗口的平均策略步数。乘 0.02 得秒。walk、chase、carry、turn、full 的满回合分别为 600、600、750、900、1000 步 |
+| `Train/mean_episode_length` | 同一窗口的平均策略步数。乘 0.02 得秒。walk、chase、carry、turn、full 的满回合分别为 1000、600、750、900、1000 步 |
 | `Train/mean_reward/time`、`Train/mean_episode_length/time` | TensorBoard 等支持时间横轴的日志额外记录，横轴为累计采集与学习时间。当前 W&B 路径跳过这两条 |
 | `Curriculum/iteration` | 环境训练步数整除 24 的阶段内迭代计数。重置单个回合不会清零。跨阶段初始化从 0 开始，同阶段恢复则接续 |
 | `Curriculum/dribble_stage` | 新版编码 0 walk、1 chase、2 carry、3 turn、4 full、5 touch、6 straight、7 legacy_full。旧三阶段历史日志的 0/1/2 分别表示 touch/straight/full |
-| `Curriculum/speed_limit` | 仅 walk、turn 的阶段内命令**采样上限**，m/s。walk 在 1500 轮从 0.8 扩至 1.2，turn 保持 1.2 |
-| `Curriculum/heading_deg` | 仅 walk、turn 的命令采样半角。walk 在 1500 轮从 10° 扩至 30°。turn 在 1500、3000 轮由 30° 扩至 60°、90°。生效需等下次采样 |
+| `Curriculum/speed_limit` | turn 的速度上限 1.2 m/s。新版 walk 无迭代课程，不输出此项 |
+| `Curriculum/heading_deg` | turn 在 1500、3000 轮由 30° 扩至 60°、90°。生效需等下次采样 |
 | `Episode/fall_rate` | 通用环境按重置批次汇总的跌倒率，分母差异见前文 |
 | `Episode/receive_success` | 足球基础环境的通用成功字段。盘带没有成功终止，正常情况下恒为 0，不能用于评估盘带 |
 

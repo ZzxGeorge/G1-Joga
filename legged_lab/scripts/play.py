@@ -63,6 +63,9 @@ from rsl_rl.runners import AmpOnPolicyRunner, OnPolicyRunner, SoccerOnPolicyRunn
 def _override_soccer_ball_command(env, velocity):
     """Keep a manual command in sync with the current observation, including after resets."""
     env.command[:, :2] = torch.tensor(velocity, device=env.device)
+    env.command[:, 2] = 0
+    if hasattr(env, "set_walk_velocity") and getattr(env, "_locomotion_only", False):
+        env.set_walk_velocity(velocity)
     env.command_remaining[:] = 1e9
     start = 6 + 3 * env.num_actions
     env.actor_history[:, -1, start : start + 3] = env.command

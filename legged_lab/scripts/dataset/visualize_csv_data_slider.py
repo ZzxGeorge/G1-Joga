@@ -5,22 +5,16 @@ import matplotlib.pyplot as plt
 import mujoco
 import mujoco.viewer
 import numpy as np
-import pandas as pd
 from matplotlib.widgets import Button, Slider
+
+if __package__:
+    from .t2_motion_csv import load_csv_motion
+else:
+    from t2_motion_csv import load_csv_motion
+
 
 MUJOCO_XML_PATH = "legged_lab/assets/booster_t2/T2_v1p2_31dof.xml"
 MUJOCO_DT = 0.001
-
-POS_SIZE = 3
-ROT_SIZE = 4
-JOINT_POS_SIZE = 23
-
-ROOT_POS_START_IDX = 0
-ROOT_POS_END_IDX = ROOT_POS_START_IDX + POS_SIZE
-ROOT_ROT_START_IDX = ROOT_POS_END_IDX
-ROOT_ROT_END_IDX = ROOT_ROT_START_IDX + ROT_SIZE
-JOINT_POSE_START_IDX = ROOT_ROT_END_IDX
-JOINT_POSE_END_IDX = JOINT_POSE_START_IDX + JOINT_POS_SIZE
 
 
 def draw_trajectory(viewer, positions, color=(0, 0, 1, 1), width=0.003, stride=1):
@@ -40,19 +34,6 @@ def draw_trajectory(viewer, positions, color=(0, 0, 1, 1), width=0.003, stride=1
         viewer.user_scn.ngeom += 1
 
 
-def load_csv_motion(path, with_head):
-    motion_data = pd.read_csv(path, header=None).to_numpy().astype(np.float32)
-    torso_pos = motion_data[:, ROOT_POS_START_IDX:ROOT_POS_END_IDX]
-    torso_quat = motion_data[:, ROOT_ROT_START_IDX:ROOT_ROT_END_IDX].copy()
-    if with_head:
-        joint_pos = motion_data[:, JOINT_POSE_START_IDX + 2 : JOINT_POSE_END_IDX + 2]
-    else:
-        joint_pos = motion_data[:, JOINT_POSE_START_IDX:JOINT_POSE_END_IDX]
-
-    torso_quat[:, :] = torso_quat[:, [3, 0, 1, 2]]
-    return torso_pos, torso_quat, joint_pos
-
-
 def set_frame(mj_model, mj_data, torso_pos, torso_quat, joint_pos, frame_idx):
     mj_data.qpos[:3] = torso_pos[frame_idx]
     mj_data.qpos[3:7] = torso_quat[frame_idx]
@@ -64,9 +45,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--path", type=str, required=True, help="Path to the CSV motion file.")
     parser.add_argument("--fps", type=int, default=50, help="Playback frames per second.")
-    parser.add_argument(
-        "--with_head", action="store_true", help="Whether raw data includes head joints which are not used."
-    )
+    parser.add_argument("--with_head", action="store_true", help="Require a 32- or 38-column T2 CSV with head motion.")
     parser.add_argument("--trail_stride", type=int, default=4, help="Draw every Nth trajectory segment.")
     args = parser.parse_args()
 

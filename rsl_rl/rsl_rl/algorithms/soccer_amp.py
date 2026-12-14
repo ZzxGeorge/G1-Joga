@@ -23,13 +23,15 @@ class LocomotionExperts:
     def __init__(self, cfg, walk, dt, device):
         root = Path(cfg.motion_dir).expanduser()
         patterns = cfg.walk_patterns if walk else cfg.soccer_patterns
-        low, high = cfg.walk_speed_range if walk else cfg.soccer_speed_range
+        low, high = cfg.soccer_speed_range
         paths = sorted({p for pattern in patterns for p in root.glob(pattern) if p.is_file()}, key=lambda p: p.name)
         if not paths:
             raise FileNotFoundError(
                 f"No T2 locomotion TXT in {root.resolve()}. Set --amp_motion_dir, not motphys_t2 CSV."
             )
         moving, idle = [], []
+        self.reference_frames = None
+        references, weights = [], []
         digest = hashlib.sha256()
         for path in paths:
             raw = path.read_bytes()
@@ -43,6 +45,14 @@ class LocomotionExperts:
                 raise ValueError(f"{path}: expected at least two finite 83-column T2 frames.")
             # 第 0..6 列为根位姿，71..82 为末端速度，均不进判别器。
             pairs = torch.cat((frames[:-1, 7:71], frames[1:, 7:71]), dim=-1)
+            if walk:
+                weight = float(clip.get("MotionWeight", 1.0))
+                if not math.isfinite(weight) or weight < 0 or (frames[:, 3:7].norm(dim=1) - 1).abs().max() > 0.01:
+                    raise ValueError(f"{path}: expected non-negative MotionWeight and unit xyzw quaternions.")
+                references.append(frames[:-1, :71])
+                weights.append(weight)
+                moving.append(pairs)
+                continue
             speed = frames[:, 42:44].norm(dim=-1)
             if path.name.startswith("stand"):
                 keep = speed < low
@@ -58,11 +68,32 @@ class LocomotionExperts:
             raise ValueError(f"No valid moving T2 frame pairs in {root.resolve()}. Check speed ranges and TXT files.")
         self.fingerprint = digest.hexdigest()
         self.moving = torch.cat(moving).to(device)
+        if walk:
+            # 与旧 AMPLoader 一样先按 MotionWeight 选文件，再在文件内部均匀选取合法起点。
+            # 只预加载帧对索引，判别器和 RSI 共用同一条轨迹的原始帧，无需重复存储 20 万对。
+            if sum(weights) <= 0 or cfg.walk_preload < 1:
+                raise ValueError("Walk AMP needs positive motion weights and a non-empty preload.")
+            self.reference_frames = torch.cat(references).to(device)
+            lengths = torch.tensor([len(clip) for clip in references], device=device)
+            starts = lengths.cumsum(0) - lengths
+            clips = torch.multinomial(self.moving.new_tensor(weights), cfg.walk_preload, replacement=True)
+            self.indices = starts[clips] + (torch.rand(cfg.walk_preload, device=device) * lengths[clips]).long()
+            print(f"[AMP] walk: {len(paths)} TXT, {len(self.moving)} pairs, {len(self.indices)} preloaded indices.")
+            return
         self.idle = torch.cat(idle).to(device) if idle else None
         self.idle_fraction = cfg.idle_fraction if idle else 0.0
         print(f"[AMP] {len(paths)} TXT, {len(self.moving)} moving pairs, {sum(map(len, idle))} standing pairs.")
 
+    def _walk_indices(self, size):
+        return self.indices[torch.randint(len(self.indices), (size,), device=self.indices.device)]
+
+    def sample_reset(self, size):
+        return self.reference_frames[self._walk_indices(size)]
+
     def sample(self, size):
+        if self.reference_frames is not None:
+            return self.moving[self._walk_indices(size)]
+
         def draw(pool, n):
             return pool[torch.randint(len(pool), (n,), device=pool.device)]
 
@@ -87,16 +118,18 @@ class SoccerAMP:
         self.walk = stage == "walk"
         self.distributed = distributed
         self.experts = LocomotionExperts(cfg, self.walk, dt, device)
-        self.discriminator = WassersteinDiscriminator(128, 1.0, cfg.hidden_dims, device)
-        if distributed:
-            for param in self.discriminator.parameters():
-                dist.broadcast(param.data, src=0)
-        self.optimizer = torch.optim.Adam(self.discriminator.parameters(), lr=cfg.learning_rate)
+        self._build_discriminator(cfg.hidden_dims)
         # 两帧共享专家统计，防止单一关节微小的噪声放大；策略观测归一化完全独立。
-        frames = self.experts.moving.view(-1, 64)
+        pool = self.experts.moving
+        if self.walk:
+            pool = pool[self.experts.indices]
+        frames = pool.view(-1, 64)
         floor = frames.new_tensor([0.05] * 23 + [0.03] * 12 + [0.1] * 6 + [0.4] * 23)
         self.mean = frames.mean(0).repeat(2)
         self.scale = frames.std(0, unbiased=False).maximum(floor).repeat(2)
+        if distributed:
+            dist.broadcast(self.mean, src=0)
+            dist.broadcast(self.scale, src=0)
         self.previous = torch.zeros(num_envs, 64, device=device)
         self.ready = torch.zeros(num_envs, dtype=torch.bool, device=device)
         self.previous_far = torch.zeros_like(self.ready)
@@ -107,6 +140,14 @@ class SoccerAMP:
         self.index = 0
         self.stats = []
         self.updates = 0
+
+    def _build_discriminator(self, hidden_dims):
+        self.cfg.hidden_dims = tuple(hidden_dims)
+        self.discriminator = WassersteinDiscriminator(128, 1.0, self.cfg.hidden_dims, self.device)
+        if self.distributed:
+            for param in self.discriminator.parameters():
+                dist.broadcast(param.data, src=0)
+        self.optimizer = torch.optim.Adam(self.discriminator.parameters(), lr=self.cfg.learning_rate)
 
     def normalize(self, pair):
         return ((pair - self.mean) / self.scale).clamp(-5, 5)
@@ -126,11 +167,15 @@ class SoccerAMP:
         pair.copy_(self.normalize(torch.cat((self.previous, frame), dim=-1)))
         score = (1 + (0.4 * self.discriminator(pair).squeeze(-1)).tanh()) * 0.5
         # 从零训练且合格样本不足时，不能让随机判别器持续给策略打分。
-        penalty = (
-            -self.cfg.style_per_s * self.dt * weight * (1 - score) * self.ready
-            if self.updates
-            else torch.zeros_like(task)
-        )
+        task_part, style = task, torch.zeros_like(task)
+        if self.updates:
+            if self.walk:
+                # t2_walk 的判别器奖励是逐步奖励，任务奖励已在 RewardManager 中积分。
+                lerp = self.cfg.task_lerp
+                task_part = torch.where(self.ready, lerp * task, task)
+                style = (1 - lerp) * self.cfg.reward_coef * 2 * score * self.ready
+            else:
+                style = -self.cfg.style_per_s * self.dt * weight * (1 - score) * self.ready
         # 对照组只改变策略奖励的 mask，两组判别器都避免用实际触球和近球片段当负样本。
         far = gate > self.cfg.negative_threshold
         done = dones.bool()
@@ -142,8 +187,8 @@ class SoccerAMP:
         self.stats.append(
             torch.stack(
                 (
-                    task.sum(),
-                    penalty.sum(),
+                    task_part.sum(),
+                    style.sum(),
                     weight.sum(),
                     self.ready.sum(),
                     (score * self.ready).sum(),
@@ -160,7 +205,7 @@ class SoccerAMP:
         self.previous_far.copy_(far & ~done)
         self.cooldown.copy_(torch.where(touch, self.exclude_steps, (self.cooldown - 1).clamp_min(0)))
         self.cooldown.masked_fill_(done, 0)
-        return task + penalty
+        return task_part + style
 
     def update(self):
         """每轮结束在 inference_mode 外更新，可用追球样本不足时冻结本轮。"""
@@ -220,6 +265,7 @@ class SoccerAMP:
         return {
             "version": 1,
             "mode": self.cfg.mode,
+            "hidden_dims": self.cfg.hidden_dims,
             "updates": self.updates,
             "expert_hash": self.experts.fingerprint,
             "discriminator": self.discriminator.state_dict(),
@@ -231,7 +277,17 @@ class SoccerAMP:
     def load_state_dict(self, state, resume):
         if state.get("version") != 1 or (resume and state["expert_hash"] != self.experts.fingerprint):
             raise ValueError("AMP checkpoint version or expert files changed. Use the original TXT set for resume.")
-        self.discriminator.load_state_dict(state["discriminator"])
+        weights = state["discriminator"]
+        # walk 使用原 T2 的大判别器。AMP 跨阶段和之后的续训都需沿用该网络，避免丢掉已学风格。
+        if not self.walk and "hidden_dims" in state and tuple(state["hidden_dims"]) != self.cfg.hidden_dims:
+            self._build_discriminator(state["hidden_dims"])
+        current = self.discriminator.state_dict()
+        if current.keys() != weights.keys() or any(current[k].shape != weights[k].shape for k in current):
+            if resume:
+                raise ValueError("AMP discriminator architecture changed. Start a new run with --init_from.")
+            print("[AMP] Different discriminator shapes: keeping fresh target-stage discriminator and feature scales.")
+            return
+        self.discriminator.load_state_dict(weights)
         self.updates = state["updates"]
         self.previous.zero_()
         self.mean.copy_(state["mean"])

@@ -30,8 +30,8 @@ def add_t2_dribble_args(parser):
     parser.add_argument(
         "--dribble_amp",
         choices=("off", "fixed", "masked"),
-        default="off",
-        help="T2 locomotion prior. For playback only selects the experiment directory.",
+        default=None,
+        help="Default: masked for T2 walk pretraining, off elsewhere. Playback only selects the log directory.",
     )
     parser.add_argument(
         "--dribble_stage",
@@ -43,7 +43,10 @@ def add_t2_dribble_args(parser):
 
 def update_t2_dribble_cfg(env_cfg, args, agent_cfg=None, *, training=False):
     stage = getattr(args, "dribble_stage", None)
-    mode = getattr(args, "dribble_amp", "off")
+    default_walk = hasattr(env_cfg, "apply_training_stage") and (stage or env_cfg.curriculum.stage) == "walk"
+    enable_amp = default_walk and not (getattr(args, "roll_test", False) or getattr(args, "default_pose", False))
+    mode = getattr(args, "dribble_amp", None) or ("masked" if enable_amp else "off")
+    args.dribble_amp = mode
     motion_dir = getattr(args, "amp_motion_dir", None)
     if motion_dir and mode == "off":
         raise ValueError("--amp_motion_dir requires --dribble_amp fixed or masked.")
@@ -59,6 +62,8 @@ def update_t2_dribble_cfg(env_cfg, args, agent_cfg=None, *, training=False):
         if motion_dir:
             env_cfg.locomotion_amp.motion_dir = motion_dir
     if agent_cfg is not None:
+        if hasattr(agent_cfg, "apply_training_stage"):
+            agent_cfg.apply_training_stage(env_cfg.curriculum.stage)
         # Different stage logs/checkpoints cannot accidentally select each other's latest run.
         agent_cfg.experiment_name = f"t2_soccer_dribble_{env_cfg.curriculum.stage}"
         if mode != "off":

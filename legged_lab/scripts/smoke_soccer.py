@@ -68,6 +68,19 @@ def measure_ball_roll(env):
             print(f"[ROLL] t={tick * env.physics_dt:g}s speed_m_s={v.tolist()} displacement_m={distance.tolist()}")
 
 
+def check_amp_setup(env, cfg):
+    """只检查特征与前向奖励，不更新随机初始化的判别器或策略。"""
+    if args.dribble_amp == "off":
+        return None
+    from rsl_rl.algorithms.soccer_amp import SoccerAMP
+
+    amp = SoccerAMP(cfg.locomotion_amp, cfg.curriculum.stage, env.step_dt, env.num_envs, args.steps, env.device)
+    env.enable_locomotion_amp(cfg.locomotion_amp)
+    if amp.walk and not args.default_pose:
+        env.attach_walk_experts(amp.experts)
+    return amp
+
+
 def main():
     cfg, _ = task_registry.get_cfgs(args.task)
     update_t2_dribble_cfg(cfg, args, training=True)
@@ -92,13 +105,7 @@ def main():
         ids = torch.arange(env.num_envs, device=env.device)
         env.reset(ids)
         env._update_observations(ids)
-        amp = None
-        if args.dribble_amp != "off":
-            from rsl_rl.algorithms.soccer_amp import SoccerAMP
-
-            # 只检查特征与前向奖励；不更新随机初始化的判别器或策略。
-            amp = SoccerAMP(cfg.locomotion_amp, cfg.curriculum.stage, env.step_dt, env.num_envs, args.steps, env.device)
-            env.enable_locomotion_amp(cfg.locomotion_amp)
+        amp = check_amp_setup(env, cfg)
         obs, extras = env.get_observations()
         expected_actions = len(cfg.robot.control_joint_names)
         expected_actor = cfg.robot.history_length * (14 + 3 * expected_actions)

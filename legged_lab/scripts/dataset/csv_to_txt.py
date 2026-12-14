@@ -1,14 +1,19 @@
-import os
+import argparse
 import time
-import numpy as np
-import pandas as pd
-import mujoco
-import torch
-from mujoco import viewer
+from pathlib import Path
 
-CSV_PATH = "legged_lab/envs/booster/datasets/t2_v1p2_20260315_cwh/csv"
+import mujoco
+import mujoco.viewer
+import numpy as np
+import torch
+
+if __package__:
+    from .t2_motion_csv import load_csv_motion
+else:
+    from t2_motion_csv import load_csv_motion
+
+
 MUJOCO_XML_PATH = "legged_lab/assets/booster_t2/T2_v1p2_31dof.xml"
-VISUALIZE = False
 
 FRAME_DT = 0.02
 FRAME_FPS = 1.0 / FRAME_DT
@@ -23,7 +28,7 @@ def draw_sphere(viewer, position, radius=0.01, color=[1, 0, 0, 1]):
         size=[radius, radius, radius],
         pos=position,
         mat=np.eye(3, dtype=np.float32).flatten(),
-        rgba=color
+        rgba=color,
     )
     viewer.user_scn.geoms[viewer.user_scn.ngeom].rgba = color
     viewer.user_scn.ngeom += 1
@@ -69,13 +74,13 @@ def get_euler_xyz(q):
 
 
 def write_amp_file(txt_path, amp_obs):
-    os.makedirs(os.path.dirname(txt_path), exist_ok=True)
+    Path(txt_path).parent.mkdir(parents=True, exist_ok=True)
     with open(txt_path, "w") as f:
         f.write("{\n")
         f.write(f'"FrameDuration": {FRAME_DT},\n')
-        f.write(f'"MotionWeight": 1.0,\n\n')
-        f.write(f'"Frames":\n')
-        f.write(f"[\n")
+        f.write('"MotionWeight": 1.0,\n\n')
+        f.write('"Frames":\n')
+        f.write("[\n")
         num_frames = len(amp_obs)
         for i in range(num_frames):
             formatted = [f"{x:.5f}" for x in amp_obs[i].tolist()]
@@ -84,26 +89,19 @@ def write_amp_file(txt_path, amp_obs):
                 f.write(f"\t[{formatted}]\n")
             else:
                 f.write(f"\t[{formatted}],\n")
-        f.write(f"]\n")
+        f.write("]\n")
         f.write("}\n")
 
-def convert_csv_to_txt(csv_path, mj_model, visualize=False):
-    motion_data = pd.read_csv(csv_path, header=None).to_numpy().astype(np.float32)
 
-    torso_pos = motion_data[:, 0:3]
-    torso_quat = motion_data[:, 3:7]
-    joint_pos = motion_data[:, 7:30]
-    trajectory_len = motion_data.shape[0]
-
-    torso_quat_mujoco = np.zeros_like(torso_quat)
-    for i in range(trajectory_len):
-        torso_quat_mujoco[i, :] = torso_quat[i, [3, 0, 1, 2]]
+def convert_csv_to_txt(csv_path, mj_model, visualize=False, output_dir=None):
+    torso_pos, torso_quat_mujoco, joint_pos = load_csv_motion(csv_path)
+    trajectory_len = len(torso_pos)
 
     mj_data = mujoco.MjData(mj_model)
     mujoco.mj_resetData(mj_model, mj_data)
 
     base_pos_all = np.zeros((trajectory_len, 3), dtype=np.float32)
-    base_quat_all = np.zeros((trajectory_len, 4), dtype=np.float32)   # xyzw
+    base_quat_all = np.zeros((trajectory_len, 4), dtype=np.float32)  # xyzw
     dof_pos_all = np.zeros((trajectory_len, joint_pos.shape[1]), dtype=np.float32)
     tar_ee_pos_local_all = np.zeros((trajectory_len, 12), dtype=np.float32)
 
@@ -118,17 +116,22 @@ def convert_csv_to_txt(csv_path, mj_model, visualize=False):
         base_quat_xyzw = base_quat_wxyz[[1, 2, 3, 0]]
         dof_pos = mj_data.qpos[7:].astype(np.float32)
 
-        tar_ee_pos_global = np.stack([
-            mj_data.site("left_foot_end").xpos,
-            mj_data.site("right_foot_end").xpos,
-            mj_data.site("left_hand_end").xpos,
-            mj_data.site("right_hand_end").xpos
-        ]).astype(np.float32)
+        tar_ee_pos_global = np.stack(
+            [
+                mj_data.site("left_foot_end").xpos,
+                mj_data.site("right_foot_end").xpos,
+                mj_data.site("left_hand_end").xpos,
+                mj_data.site("right_hand_end").xpos,
+            ]
+        ).astype(np.float32)
 
-        tar_ee_pos_local = np.array([
-            quat_rotate_inverse(base_quat_xyzw, tar_ee_pos_global[k] - base_pos)
-            for k in range(len(tar_ee_pos_global))
-        ], dtype=np.float32).reshape(-1)
+        tar_ee_pos_local = np.array(
+            [
+                quat_rotate_inverse(base_quat_xyzw, tar_ee_pos_global[k] - base_pos)
+                for k in range(len(tar_ee_pos_global))
+            ],
+            dtype=np.float32,
+        ).reshape(-1)
 
         base_pos_all[i] = base_pos
         base_quat_all[i] = base_quat_xyzw
@@ -153,11 +156,14 @@ def convert_csv_to_txt(csv_path, mj_model, visualize=False):
         roll_last, pitch_last, yaw_last = [x.item() for x in get_euler_xyz(q_last)]
         roll_now, pitch_now, yaw_now = [x.item() for x in get_euler_xyz(q_now)]
 
-        ang_vel_global[i] = np.array([
-            ((roll_now  - roll_last  + np.pi) % (2 * np.pi) - np.pi) * FRAME_FPS,
-            ((pitch_now - pitch_last + np.pi) % (2 * np.pi) - np.pi) * FRAME_FPS,
-            ((yaw_now   - yaw_last   + np.pi) % (2 * np.pi) - np.pi) * FRAME_FPS,
-        ], dtype=np.float32)
+        ang_vel_global[i] = np.array(
+            [
+                ((roll_now - roll_last + np.pi) % (2 * np.pi) - np.pi) * FRAME_FPS,
+                ((pitch_now - pitch_last + np.pi) % (2 * np.pi) - np.pi) * FRAME_FPS,
+                ((yaw_now - yaw_last + np.pi) % (2 * np.pi) - np.pi) * FRAME_FPS,
+            ],
+            dtype=np.float32,
+        )
 
         dof_vel[i] = (dof_pos_all[i] - dof_pos_all[i - 1]) * FRAME_FPS
 
@@ -175,16 +181,20 @@ def convert_csv_to_txt(csv_path, mj_model, visualize=False):
 
     amp_obs = []
     for i in range(trajectory_len):
-        amp_obs.append(np.concatenate([
-            base_pos_all[i],              # 3
-            base_quat_all[i],             # 4
-            dof_pos_all[i],               # 23
-            tar_ee_pos_local_all[i],      # 12
-            lin_vel_local[i],             # 3
-            ang_vel_local[i],             # 3
-            dof_vel[i],                   # 23
-            tar_ee_vel_local[i],          # 12
-        ]).astype(np.float32))
+        amp_obs.append(
+            np.concatenate(
+                [
+                    base_pos_all[i],  # 3
+                    base_quat_all[i],  # 4
+                    dof_pos_all[i],  # 23
+                    tar_ee_pos_local_all[i],  # 12
+                    lin_vel_local[i],  # 3
+                    ang_vel_local[i],  # 3
+                    dof_vel[i],  # 23
+                    tar_ee_vel_local[i],  # 12
+                ]
+            ).astype(np.float32)
+        )
 
     if visualize:
         with mujoco.viewer.launch_passive(mj_model, mj_data) as viewer:
@@ -198,12 +208,14 @@ def convert_csv_to_txt(csv_path, mj_model, visualize=False):
                 mj_data.qpos[7:] = joint_pos[it]
                 mujoco.mj_forward(mj_model, mj_data)
 
-                tar_ee_pos_global = np.stack([
-                    mj_data.site("left_foot_end").xpos,
-                    mj_data.site("right_foot_end").xpos,
-                    mj_data.site("left_hand_end").xpos,
-                    mj_data.site("right_hand_end").xpos
-                ]).astype(np.float32)
+                tar_ee_pos_global = np.stack(
+                    [
+                        mj_data.site("left_foot_end").xpos,
+                        mj_data.site("right_foot_end").xpos,
+                        mj_data.site("left_hand_end").xpos,
+                        mj_data.site("right_hand_end").xpos,
+                    ]
+                ).astype(np.float32)
 
                 viewer.user_scn.ngeom = 0
                 draw_sphere(viewer, tar_ee_pos_global[0], radius=0.02, color=[1, 0, 0, 1])
@@ -221,24 +233,24 @@ def convert_csv_to_txt(csv_path, mj_model, visualize=False):
                 if it >= trajectory_len:
                     break
 
-    txt_path = csv_path.replace(".csv", ".txt")
+    source = Path(csv_path)
+    txt_path = (Path(output_dir) if output_dir is not None else source.parent) / (source.stem + ".txt")
     write_amp_file(txt_path, amp_obs)
-    return txt_path
+    return str(txt_path)
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Convert T2 CSV motion clips to 83-column AMP TXT.")
+    parser.add_argument("--path", type=Path, required=True, help="CSV file or directory")
+    parser.add_argument("--output_dir", type=Path, default=Path("outputs/t2_amp_txt"))
+    parser.add_argument("--visualize", action="store_true")
+    args = parser.parse_args()
+    csv_paths = sorted(args.path.glob("*.csv")) if args.path.is_dir() else [args.path]
+    if not csv_paths or not all(p.is_file() and p.suffix.lower() == ".csv" for p in csv_paths):
+        parser.error(f"No CSV input found at {args.path}")
     mj_model = mujoco.MjModel.from_xml_path(MUJOCO_XML_PATH)
     mj_model.opt.timestep = MUJOCO_DT
 
-    if os.path.isdir(CSV_PATH):
-        csv_paths = [
-            os.path.join(CSV_PATH, file_name)
-            for file_name in sorted(os.listdir(CSV_PATH))
-            if file_name.endswith(".csv")
-        ]
-    else:
-        csv_paths = [CSV_PATH]
-
     for csv_path in csv_paths:
-        txt_path = convert_csv_to_txt(csv_path, mj_model, visualize=VISUALIZE)
+        txt_path = convert_csv_to_txt(csv_path, mj_model, visualize=args.visualize, output_dir=args.output_dir)
         print(f"Converted {csv_path} -> {txt_path}")

@@ -9,6 +9,72 @@ import math
 import torch
 
 
+@torch.no_grad()
+def walk_symmetry(env, obs=None, actions=None, obs_type="policy"):
+    """对三帧 Actor 观测和 31 关节动作做左右镜像。只用于 walk 的策略镜像损失。"""
+    if obs_type != "policy":
+        raise ValueError("Walk symmetry is only for policy mirror loss.")
+    if not hasattr(env, "_walk_mirror"):
+        names = env.cfg.robot.control_joint_names
+        swapped = [
+            n.replace("left_", "right_") if n.startswith("left_") else n.replace("right_", "left_") for n in names
+        ]
+        ids = torch.tensor([names.index(n) for n in swapped], device=env.device)
+        signs = env.command.new_tensor([1 if "pitch" in n else -1 for n in names])
+        env._walk_mirror = ids, signs
+    ids, signs = env._walk_mirror
+    if actions is not None:
+        actions = torch.cat((actions, actions[:, ids] * signs))
+    if obs is not None:
+        # PPO 传入的是归一化观测，左右关节的统计不一定对称。还原后变换，避免二次更新统计。
+        norm = env.walk_obs_normalizer
+        frames = norm.inverse(obs).reshape(len(obs), env.cfg.robot.history_length, env.num_actor_obs_per_step)
+        mirror = frames.clone()
+        # X/Z 角速度、重力 Y 分量、世界系目标 Vy、目标 yaw rate 变号。球信息恒为零。
+        mirror[..., [0, 2, 4, -7, -6]] *= -1
+        mirror[..., -5] = env.mirror_yaw(frames[..., -5])
+        joints = frames[..., 6:-8].reshape(len(obs), frames.shape[1], 3, len(ids))
+        mirror[..., 6:-8] = (joints[..., ids] * signs).flatten(2)
+        normalized = (mirror.flatten(1) - norm._mean) / (norm._std + norm.eps)
+        obs = torch.cat((obs, normalized))
+    return obs, actions
+
+
+class WalkCommands:
+    """复用 MultiUniform 的五组机体系指令分布，批量采样避免逐个读取 GPU 下标。"""
+
+    def __init__(self, cfg, command):
+        self.command = torch.zeros_like(command)
+        self.probability = command.new_tensor(cfg.case_ratios)
+        self.bounds = command.new_tensor([(c.lin_vel_x, c.lin_vel_y, c.ang_vel_z) for c in cfg.case_ranges])
+        if self.bounds.shape != (cfg.num_cases, 3, 2) or self.probability.shape != (cfg.num_cases,):
+            raise ValueError("Invalid walk command cases")
+
+    def sample(self, ids):
+        cases = torch.multinomial(self.probability, len(ids), replacement=True)
+        low, high = self.bounds[cases].unbind(-1)
+        self.command[ids] = torch.lerp(low, high, torch.rand_like(low))
+
+    def to_world(self, yaw):
+        x, y, rate = self.command.unbind(-1)
+        c, s = yaw.cos(), yaw.sin()
+        return torch.stack((c * x - s * y, s * x + c * y, rate), -1)
+
+    def set_fixed_world(self, velocity, yaw):
+        # 播放时沿用 --ball_velocity VX VY 的世界系语义，并取消随机转向。
+        x, y = velocity
+        c, s = yaw.cos(), yaw.sin()
+        self.command[:, 0] = c * x + s * y
+        self.command[:, 1] = -s * x + c * y
+        self.command[:, 2] = 0
+
+
+def walk_termination(env):
+    """沿用旧步态的每秒权重，RewardManager 按 step_dt 积分，超时不罚。"""
+    s = env.soccer_state
+    return (s["fallen"] | s["task_failure"]) & (env.episode_length_buf < env.max_episode_length)
+
+
 def advance_dribble_exploration(state, buffers, cfg, dt):
     b, s = buffers, state
     b.dribble_elapsed_s += dt
@@ -173,6 +239,9 @@ class DribbleMotion:
         self._add("robot_speed", robot_speed)
         self._add("forward_speed", forward * active)
         self._add("tracking_error", (robot - s["command"][:, :2]).norm(dim=-1))
+        if self.walk and "yaw_rate_w" in s:
+            self._add("yaw_rate_error", (s["yaw_rate_w"] - s["command"][:, 2]).abs())
+            self._add("walk_failure", s["task_failure"].float())
         self._add("steps", s["valid_step"])
         self._add("stride", s["step_travel"])
         self._add("double_support", s["ground_contact"].all(-1))
@@ -298,6 +367,9 @@ class DribbleMotion:
         conditional("Locomotion/stride_length", a["stride"], a["steps"])
         if self.walk:
             log["Locomotion/velocity_error"] = a["tracking_error"][ids] / n
+            if "yaw_rate_error" in a:
+                log["Locomotion/yaw_rate_error"] = a["yaw_rate_error"][ids] / n
+                log["Locomotion/tracking_termination_rate"] = a["walk_failure"][ids]
             return
         count = b["count"][ids]
         log.update(

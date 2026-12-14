@@ -5,6 +5,7 @@ import unittest
 from types import SimpleNamespace
 
 from test_joga_soccer import load_file, stage_value, torch
+from test_t2_collection import build_classes, fixture, walk_tracking
 from test_t2_dribble_stages import extract_class, make_config
 
 if torch is not None:
@@ -18,7 +19,7 @@ class StageTest(unittest.TestCase):
         c = make_config()
         self.assertEqual(c.curriculum.stage, "walk")
         for name, distance, dr, pushes in (
-            ("walk", None, False, False),
+            ("walk", None, True, True),
             ("chase", 4, False, False),
             ("carry", 2.5, False, False),
             ("turn", 3, True, False),
@@ -30,18 +31,26 @@ class StageTest(unittest.TestCase):
             self.assertEqual(c.mask_ball_observations, name == "walk")
             self.assertEqual(c.domain_randomization, dr)
             self.assertEqual(c.domain_rand.push_interval_s[0] < 10, pushes)
+            if name == "walk":
+                self.assertEqual(c.reward.track_lin_vel_x_exp.weight, 3)
+                self.assertEqual(c.reward.termination_penalty.weight, -1000)
+                self.assertEqual(c.walk.commands.num_cases, 5)
+                self.assertEqual(c.locomotion_amp.hidden_dims, (1024, 512, 256))
+                self.assertFalse(hasattr(c.reward, "ball_in_zone"))
+                continue
+            self.assertIsNone(c.walk.commands)
+            self.assertEqual(c.locomotion_amp.hidden_dims, (512, 256))
             self.assertEqual(c.reward.ball_velocity_match.weight, 0)
             self.assertEqual(c.reward.ball_in_zone.weight, 0)
             self.assertEqual(c.reward.fall.weight, -5)
             self.assertEqual(c.reward.joint_progress.weight, 3 if name in ("carry", "turn", "full") else 0)
-            self.assertEqual(c.reward.robot_velocity_tracking.weight, 4 if name == "walk" else 0)
+            self.assertEqual(c.reward.robot_velocity_tracking.weight, 0)
             self.assertEqual(c.reward.first_valid_touch.weight, {"chase": 1, "carry": 0.3}.get(name, 0))
         c.apply_training_stage("legacy_full")
         self.assertEqual(c.reward.ball_velocity_match.weight, 2)
         self.assertEqual(c.reward.joint_progress.weight, 0)
         self.assertFalse(c.resample_after_reward)
-        self.assertEqual(stage_value(c.curriculum.walk.command_schedule, 1499), (0.8, 10))
-        self.assertEqual(stage_value(c.curriculum.walk.command_schedule, 1500), (1.2, 30))
+        self.assertEqual(c.curriculum.walk.command_schedule, ())
         self.assertEqual(stage_value(c.curriculum.turn.command_schedule, 1500), (1.2, 60))
         self.assertEqual(stage_value(c.curriculum.turn.command_schedule, 3000), (1.2, 90))
 
@@ -113,16 +122,17 @@ class TrajectoryTest(unittest.TestCase):
             e.previous_ball_contact[:] = s["foot_ball_touch"]
 
     def test_walk_prefers_moving_and_logs_without_a_ball(self):
-        self.cfg.apply_training_stage("walk")
-        self.env._allocate_buffers()
-        self.s["base_vel_w"][0, 0] = 0.6
-        self.advance()
-        w = self.cfg.reward
-        score = sum(
-            getattr(w, k).weight * getattr(dribble, k)(self.env)
-            for k in ("robot_velocity_tracking", "robot_forward", "standstill")
-        )
-        self.assertGreater(score[0] - score[1], 5)
+        self.env = fixture(build_classes(core, dribble), "walk", 2)
+        data = self.env.robot.data
+        data.root_lin_vel_w.zero_()
+        data.root_lin_vel_w[0, 0] = 0.6
+        data.root_lin_vel_b.copy_(data.root_lin_vel_w)
+        for _ in range(50):
+            state = self.env._geometry()
+            state["fallen"] = torch.zeros(2, dtype=torch.bool)
+            self.env._update_events(state)
+        score = walk_tracking(self.env)
+        self.assertGreater(score[0] - score[1], 4)
         log = {}
         self.env.motion.log(log, torch.arange(2), torch.zeros(2, dtype=torch.bool))
         self.assertEqual(log["Locomotion/standstill_rate"].tolist(), [0, 1])

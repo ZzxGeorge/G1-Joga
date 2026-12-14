@@ -3,6 +3,7 @@
 import argparse
 import ast
 import copy
+import functools
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 from test_joga_soccer import ROOT, class_values, load_file, torch
 
 CFG = "legged_lab/envs/booster/t2_dribble_cfg.py"
+WALK = "legged_lab/envs/booster/t2_walk_cfg.py"
 cli = load_file("dribble_stage_cli_test", "legged_lab/utils/cli_args.py")
 if torch is not None:
     rewards = load_file("dribble_stage_rewards_test", "legged_lab/mdp/t2_dribble.py")
@@ -22,6 +24,37 @@ def extract_class(relative, name, namespace):
     cls.decorator_list = []
     exec(compile(ast.Module(body=[cls], type_ignores=[]), relative, "exec"), namespace)
     return namespace[name]
+
+
+@functools.lru_cache(maxsize=1)
+def walk_sources():
+    """用真实 T2 步态参数构造无 Isaac 依赖的配置对象。"""
+    tree = ast.parse((ROOT / WALK).read_text(encoding="utf-8"))
+    classes = {c.name: c for c in tree.body if isinstance(c, ast.ClassDef)}
+
+    def value(node):
+        if isinstance(node, ast.Call):
+            return SimpleNamespace(**{k.arg: value(k.value) for k in node.keywords})
+        if isinstance(node, ast.List):
+            return [value(i) for i in node.elts]
+        if isinstance(node, ast.Dict):
+            return {value(k): value(v) for k, v in zip(node.keys, node.values)}
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            return ast.unparse(node)
+        return ast.literal_eval(node)
+
+    def read(name):
+        cfg = SimpleNamespace()
+        for item in classes[name].body:
+            if isinstance(item, (ast.AnnAssign, ast.Assign)):
+                key = item.target.id if isinstance(item, ast.AnnAssign) else item.targets[0].id
+                if key not in ("amp_motion_files", "min_normalized_std", "sim"):
+                    setattr(cfg, key, value(item.value))
+        return cfg
+
+    env = read("T2WalkFlatEnvCfg")
+    env.reward = read("T2RewardCfg")
+    return env, read("T2WalkAgentCfg")
 
 
 def make_config():
@@ -39,11 +72,18 @@ def make_config():
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "T2DribbleEnvCfg")
     method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "apply_training_stage")
     namespace = {
+        "T2WalkFlatEnvCfg": lambda: copy.deepcopy(walk_sources()[0]),
+        "T2WalkAgentCfg": lambda: copy.deepcopy(walk_sources()[1]),
+        "T2LocomotionAmpCfg": lambda: SimpleNamespace(**class_values(CFG, "T2LocomotionAmpCfg")),
+        "T2SoccerWalkCfg": lambda: SimpleNamespace(**class_values(CFG, "T2SoccerWalkCfg")),
+        "mdp": SimpleNamespace(action_rate="soccer.action_rate"),
+        "exploration": SimpleNamespace(walk_termination="dribble.walk_termination"),
         "SOCCER_TERRAINS_CFG": "original_generator",
         "SoccerDomainRandCfg": lambda: SimpleNamespace(push_interval_s=(1.0, 3.0)),
         "T2DribbleRewardCfg": make_reward,
     }
-    exec(compile(ast.Module(body=[method], type_ignores=[]), CFG, "exec"), namespace)
+    helper = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "apply_walk_cfg")
+    exec(compile(ast.Module(body=[helper, method], type_ignores=[]), CFG, "exec"), namespace)
     cfg = SimpleNamespace(
         curriculum=SimpleNamespace(**curriculum),
         ball=SimpleNamespace(),

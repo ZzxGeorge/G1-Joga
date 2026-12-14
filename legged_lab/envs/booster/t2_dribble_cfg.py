@@ -19,6 +19,7 @@ from legged_lab.envs.booster.soccer_base_cfg import (
     SoccerRobotCfg,
     SoccerSceneSettings,
 )
+from legged_lab.envs.booster.t2_walk_cfg import T2WalkAgentCfg, T2WalkFlatEnvCfg
 from legged_lab.mdp import soccer as mdp
 from legged_lab.mdp import t2_dribble as exploration
 from legged_lab.terrains import SOCCER_TERRAINS_CFG
@@ -171,36 +172,11 @@ class T2DribbleCurriculumCfg:
     repeat_robot_m: float = 0.12
     repeat_ball_m: float = 0.10
     walk: T2DribbleStageCfg = T2DribbleStageCfg(
-        # 球放在身后，屏蔽球观测和丢球终止。command 此阶段代表机器人世界系速度。
-        ball_distance_m=(-3.0, -3.0),
+        # 球放在身后，屏蔽球观测和丢球终止。walk 单独使用 t2_walk_cfg 的五组速度指令。
+        ball_distance_m=(-3.0, -3.0),  # 球心相对于机器人根部的前向 x 坐标
         lost_distance_m=None,
-        speed_m_s=(0.3, 0.8),
-        heading_rad=(-0.1745329252, 0.1745329252),
-        command_schedule=((0, (0.8, 10)), (1500, (1.2, 30))),
-        standing_probability=0.05,
-        resampling_s=(5.0, 8.0),
-        episode_s=12.0,
-        terrain_type="plane",
-        domain_randomization=False,
-        observation_noise=False,
-        pushes=False,
-        reward_weights={
-            "robot_velocity_tracking": 4.0,
-            "robot_forward": 1.5,
-            "heading_alignment": 0.5,
-            "standstill": -1.0,
-            "valid_step": 0.10,
-            "alternating_steps": 0.06,
-            "upright": 0.8,
-            "pose": 0.2,
-            "foot_slip": -0.15,
-            "action_rate": -0.02,
-            "foot_clearance": 0.0,
-            "foot_swing_height": 0.0,
-            "angular_momentum": 0.0,
-            "face_ball": 0.0,
-            "ball_velocity_along_command": 0.0,
-        },
+        # 速度大小、方向、零速度采样概率和重采样间隔均来自 walk.commands，无迭代课程。
+        reward_weights={},
     )
     chase: T2DribbleStageCfg = T2DribbleStageCfg(
         ball_distance_m=(0.8, 2.0),
@@ -383,11 +359,13 @@ class T2LocomotionAmpCfg:
 
     mode: str = "off"  # off / fixed / masked
     motion_dir: str = "legged_lab/envs/booster/datasets/motion_amp_expert_t2"
-    # 文件内按实测水平速率筛选连续帧。walk 先学走路，追球之后才加入跑步。
-    walk_patterns: tuple = ("*walk_forward*.txt", "stand*.txt")
+    # walk 使用全量专家及 MotionWeight。足球阶段仍按实测速率筛选连续帧。
+    walk_patterns: tuple = ("*.txt",)
     soccer_patterns: tuple = ("*walk*.txt", "*run*.txt", "stand*.txt", "turn*.txt")
-    walk_speed_range: tuple = (0.15, 1.35)
     soccer_speed_range: tuple = (0.15, 2.5)
+    walk_preload: int = 0
+    reward_coef: float = 0.4
+    task_lerp: float = 0.7
     idle_fraction: float = 0.05
     # 专家手端是腕轴原点，按肘 yaw 链接坐标表示，不受策略的手腕关节影响。
     elbow_names: tuple = ("left_elbow_yaw_link", "right_elbow_yaw_link")
@@ -407,11 +385,70 @@ class T2LocomotionAmpCfg:
 
 
 @configclass
+class T2SoccerWalkCfg:
+    """只保存足球环境需要的步态选项，不引入旧任务的观测、里程计和动作索引。"""
+
+    rsi_probability: float = 0.8
+    rsi_lift_m: float = 0.05
+    velocity_alpha: float = 0.1
+    double_support_limit_s: float = 0.5
+    move_threshold: float = 0.1
+    yaw_limit_rad: float = 0.5
+    commands: object = None
+    reward_names: tuple = ()
+    events: object = None
+    position_offset: tuple = (0.0, 0.0)
+    velocity_offset: tuple = (0.0, 0.0)
+    root_velocity: tuple = ()
+
+
+def apply_walk_cfg(cfg, source, agent):
+    """从 t2_walk_cfg 的独立实例取值，保留足球的关节映射、三帧历史和归一化。"""
+    walk = cfg.walk
+    walk.commands = source.commands
+    walk.commands.debug_vis = False
+    walk.commands.asset_name = "robot"
+    walk.yaw_limit_rad = source.robot.terminate_yaw_error
+    walk.position_offset = source.reset_joint_position_offset_range
+    walk.velocity_offset = source.reset_joint_velocity_range
+    axes = ("x", "y", "z", "roll", "pitch", "yaw")
+    walk.root_velocity = tuple(source.reset_root_velocity_range[k] for k in axes)
+    # 启动事件复用旧步态的材质、增益和躯干质量。重置和推扰由足球环境统一执行。
+    walk.events = source.domain_rand.events
+    push = walk.events.push_robot
+    cfg.domain_rand.push_interval_s = push.interval_range_s
+    ranges = push.params["velocity_range"]
+    cfg.domain_rand.push_linear_velocity = tuple(ranges[k] for k in axes[:3])
+    cfg.domain_rand.push_angular_velocity = tuple(ranges[k] for k in axes[3:])
+    walk.events.reset_base = walk.events.reset_robot_joints = walk.events.push_robot = None
+    cfg.scene.num_envs = source.scene.num_envs
+    cfg.scene.max_episode_length_s = source.scene.max_episode_length_s
+    cfg.scene.terrain_type = source.scene.terrain_type
+    cfg.scene.terrain_generator = source.scene.terrain_generator
+    cfg.observation_noise = source.noise.add_noise
+    cfg.curriculum.walk.resampling_s = walk.commands.resampling_time_range
+    cfg.reward = source.reward
+    walk.reward_names = tuple(vars(cfg.reward))
+    # 两项旧函数依赖旧动作缓冲区及 reset_buf，改用当前控制步的等价状态。
+    cfg.reward.action_rate_l2.func = mdp.action_rate
+    cfg.reward.termination_penalty.func = exploration.walk_termination
+    amp = cfg.locomotion_amp
+    if agent.amp_transition_steps != 2:
+        raise ValueError("T2 soccer AMP expects two adjacent frames.")
+    amp.walk_preload = agent.amp_num_preload_transitions
+    amp.reward_coef = agent.amp_reward_coef
+    amp.task_lerp = agent.amp_task_reward_lerp
+    amp.hidden_dims = tuple(agent.amp_discr_hidden_dims)
+    amp.updates_per_rollout = agent.algorithm.num_learning_epochs * agent.algorithm.num_mini_batches
+
+
+@configclass
 class T2DribbleEnvCfg(SoccerBaseEnvCfg):
     skill: str = "dribble"
     mask_ball_observations: bool = False
     resample_after_reward: bool = True
     locomotion_amp: T2LocomotionAmpCfg = T2LocomotionAmpCfg()
+    walk: T2SoccerWalkCfg = T2SoccerWalkCfg()
     scene: SoccerSceneSettings = SoccerSceneSettings(
         num_envs=16384,
         max_episode_length_s=20.0,
@@ -444,6 +481,11 @@ class T2DribbleEnvCfg(SoccerBaseEnvCfg):
         if name not in ("walk", "chase", "carry", "turn", "full", "touch", "straight", "legacy_full"):
             raise ValueError(f"Unknown T2 dribble stage: {name}")
         self.curriculum.stage = name
+        # 注册时默认实例化 walk。切到带球阶段时还原步态专属配置。
+        self.domain_rand = SoccerDomainRandCfg()
+        self.scene.num_envs = 16384
+        self.locomotion_amp = T2LocomotionAmpCfg()
+        self.walk = T2SoccerWalkCfg()
         self.mask_ball_observations = name == "walk"
         self.resample_after_reward = name not in ("touch", "straight", "legacy_full")
         stage = getattr(self.curriculum, name)
@@ -458,6 +500,9 @@ class T2DribbleEnvCfg(SoccerBaseEnvCfg):
         self.domain_randomization = stage.domain_randomization
         self.observation_noise = stage.observation_noise
         self.domain_rand.push_interval_s = SoccerDomainRandCfg().push_interval_s if stage.pushes else (1e6, 1e6)
+        if name == "walk":
+            apply_walk_cfg(self, T2WalkFlatEnvCfg(), T2WalkAgentCfg())
+            return
         self.reward = T2DribbleRewardCfg()
         # 默认完整阶段关闭两项辅助奖励，保留跌倒惩罚。
         self.reward.approach_progress.weight = 0.0
@@ -473,3 +518,15 @@ class T2DribbleEnvCfg(SoccerBaseEnvCfg):
 @configclass
 class T2DribbleAgentCfg(SoccerBaseAgentCfg):
     experiment_name = "t2_soccer_dribble"
+
+    def apply_training_stage(self, stage):
+        source = T2WalkAgentCfg() if stage == "walk" else SoccerBaseAgentCfg()
+        self.num_steps_per_env = source.num_steps_per_env
+        self.max_iterations = source.max_iterations
+        self.save_interval = source.save_interval
+        self.policy = source.policy
+        self.algorithm = source.algorithm
+        # 足球 Runner 已负责 AMP。沿用镜像损失权重，按 31 动作和三帧历史重新映射。
+        self.algorithm.class_name = "PPO"
+        if stage == "walk":
+            self.algorithm.symmetry_cfg.data_augmentation_func = exploration.walk_symmetry
